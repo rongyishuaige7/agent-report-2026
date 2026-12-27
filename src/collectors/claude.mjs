@@ -149,7 +149,9 @@ export async function collectClaude({
           const sid = extractFastField(head, 'sessionId') || sessionId;
           if (seenSessions.has(sid)) continue;
           const tsStr = extractFastField(head, 'timestamp');
-          const b = bucketer.bucket(tsStr || stat.mtimeMs);
+          let b = bucketer.bucket(tsStr || stat.mtimeMs);
+          // Begun in an earlier year but still written to: collect will count it, so list its project
+          if (b && b.year < year) b = bucketer.bucket(stat.mtimeMs);
           if (!b || b.year !== year) continue;
           seenSessions.add(sid);
 

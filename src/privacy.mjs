@@ -100,13 +100,22 @@ export function validatePrivacyConfig(rawConfig) {
       `Unknown privacy config key(s): ${unknownKeys.join(', ')}. Allowed keys: ${Array.from(ALLOWED_PRIVACY_KEYS).join(', ')}.`
     );
   }
-  if (rawConfig.projects && typeof rawConfig.projects === 'object') {
-    for (const [k, v] of Object.entries(rawConfig.projects)) {
+  const { projects, redactKeywords } = rawConfig;
+  if (projects != null) {
+    if (typeof projects !== 'object' || Array.isArray(projects)) {
+      throw new Error('Invalid privacy config: "projects" must be an object of project -> action.');
+    }
+    for (const [k, v] of Object.entries(projects)) {
       const action = typeof v === 'string' ? v : v?.action;
-      if (action && !ALLOWED_ACTIONS.has(action)) {
+      if (!ALLOWED_ACTIONS.has(action)) {
         throw new Error(`Invalid action "${action}" for project "${k}". Allowed: public, alias, mask, exclude.`);
       }
+      const extra = typeof v === 'object' ? Object.keys(v).filter((key) => key !== 'action' && key !== 'alias') : [];
+      if (extra.length) throw new Error(`Unknown key(s) for project "${k}": ${extra.join(', ')}. Allowed: action, alias.`);
     }
+  }
+  if (redactKeywords != null && !Array.isArray(redactKeywords)) {
+    throw new Error('Invalid privacy config: "redactKeywords" must be an array of strings.');
   }
 }
 
@@ -180,12 +189,81 @@ export function normalizePrivacyConfig(rawConfig = {}) {
   };
 }
 
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Tie every privacy rule to a concrete project before anything is written.
+ *
+ * `pN` always means the number the user saw in `scan`. Counting again here would not do: collect
+ * reads more than scan does, so the order, and with it the numbers, can come out differently.
+ * A rule that matches nothing stops the run instead of silently protecting nothing.
+ *
+ * Returns { ids, rules }, both keyed by shortPath, plus `unseen`: the scanned projects that are
+ * covered by a rule but have no session in this run (their names may still turn up in prompts).
+ */
+export function bindProjectRules(ruleByRef, projects, inventory = null) {
+  const scanned = inventory?.projects || [];
+  const idByPath = new Map(scanned.map((p) => [p.shortPath, p.id]));
+  let nextId = scanned.reduce((max, p) => Math.max(max, Number(p.id.slice(1)) || 0), 0);
+  const ids = new Map(projects.map((p) => [p.shortPath, idByPath.get(p.shortPath) || `p${(nextId += 1)}`]));
+
+  const present = new Set(projects.map((p) => p.shortPath));
+  const known = [...projects, ...scanned.filter((p) => !present.has(p.shortPath))];
+  const bound = new Map(); // shortPath -> { rank, rule }
+  const unknown = [];
+
+  for (const [ref, rule] of Object.entries(ruleByRef)) {
+    const target = normalizeProjectPath(ref);
+    const byNumber = scanned.find((p) => p.id === target.toLowerCase());
+    let hits = 0;
+    for (const p of known) {
+      const rank = byNumber ? (p.shortPath === byNumber.shortPath ? 4 : 0)
+        : p.name === target ? 3 : p.shortPath === target ? 2 : p.path === target ? 1 : 0;
+      if (!rank) continue;
+      hits += 1;
+      if (rank > (bound.get(p.shortPath)?.rank || 0)) bound.set(p.shortPath, { rank, rule });
+    }
+    if (!hits) unknown.push(ref);
+  }
+
+  if (unknown.length) {
+    const needsScan = !inventory && unknown.every((ref) => /^p\d+$/i.test(ref));
+    throw new Error(needsScan
+      ? `Project number(s) ${unknown.join(', ')} refer to a scan list that was not found. Run scan first with the same --year and --home, or use the project name.`
+      : `No project matches: ${unknown.join(', ')}. Nothing was written. Run scan to see the project list.`);
+  }
+
+  const rules = new Map(Array.from(bound, ([key, { rule }]) => [key, rule]));
+  const unseen = known.filter((p) => !present.has(p.shortPath) && rules.has(p.shortPath));
+  return { ids, rules, unseen };
+}
+
+/**
+ * Removes the names of hidden projects from free text and folder paths, so an alias is not undone
+ * by a catchphrase like "看看 zeus-core". Separators and case are ignored (zeus_core, ZeusCore);
+ * a name never matches inside a longer word ("app" leaves "happy" alone).
+ */
+export function createNameScrubber(hidden) {
+  const compiled = [...hidden]
+    .sort((a, b) => b.name.length - a.name.length)
+    .map(({ name, label }) => {
+      const parts = name.split(/[-_.\s]+/).filter(Boolean);
+      const letters = parts.join('');
+      if (Array.from(letters).length < 2) return null;
+      const before = /^[a-z0-9]/i.test(letters) ? '(?<![a-z0-9])' : '';
+      const after = /[a-z0-9]$/i.test(letters) ? '(?![a-z0-9])' : '';
+      return { re: new RegExp(before + parts.map(escapeRegExp).join('[-_.\\s]*') + after, 'gi'), label };
+    })
+    .filter(Boolean);
+  return (text) => compiled.reduce((out, { re, label }) => out.replace(re, () => label || '██████'), String(text || ''));
+}
+
 export function createRedactor(privacyConfig) {
   const cfg = normalizePrivacyConfig(privacyConfig);
   const compiled = cfg.redactKeywords
     .filter((k) => k.length > 0)
     .sort((a, b) => b.length - a.length)
-    .map((kw) => new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'));
+    .map((kw) => new RegExp(escapeRegExp(kw), 'gi'));
 
   function redactText(text) {
     if (!text || typeof text !== 'string') return '';
@@ -196,27 +274,23 @@ export function createRedactor(privacyConfig) {
     return out;
   }
 
-  function resolveProjectPolicy(projectEntry, fallbackIndex = 0) {
-    const rule =
-      cfg.projects[projectEntry.id] ||
-      cfg.projects[projectEntry.name] ||
-      cfg.projects[projectEntry.shortPath] ||
-      cfg.projects[projectEntry.path];
+  /** `rule` comes from bindProjectRules; projects without one follow --auto-safe or stay public. */
+  function resolveProjectPolicy(projectEntry, rule) {
+    const action = rule?.action || (cfg.autoSafe && projectEntry.sensitive ? 'alias' : 'public');
+    return { action, alias: rule?.alias || projectEntry.suggestedAlias };
+  }
 
-    let action = rule?.action;
-    if (!action) {
-      action = cfg.autoSafe && projectEntry.sensitive ? 'alias' : 'public';
-    }
-    const alias = rule?.alias || projectEntry.suggestedAlias || assignCodename(fallbackIndex);
-    return { action, alias };
+  function scrubParents(shortPath, scrubNames) {
+    const cut = shortPath.lastIndexOf('/') + 1;
+    return scrubNames(shortPath.slice(0, cut)) + shortPath.slice(cut);
   }
 
   /**
    * Hard-sanitize a project entry BEFORE it ever reaches facts.json, LLM insights, or HTML output.
    * For excluded/aliased/masked projects, the real name and real filesystem path are never written.
+   * A public project can sit inside a hidden one, so its parent folders are scrubbed as well.
    */
-  function sanitizeProject(projectEntry, fallbackIndex = 0) {
-    const { action, alias } = resolveProjectPolicy(projectEntry, fallbackIndex);
+  function sanitizeProject(projectEntry, { action, alias }, scrubNames) {
     if (action === 'exclude') {
       return { excluded: true, action: 'exclude', id: projectEntry.id };
     }
@@ -247,7 +321,7 @@ export function createRedactor(privacyConfig) {
       action: 'public',
       id: projectEntry.id,
       displayName: redactText(projectEntry.name),
-      displayPath: redactText(projectEntry.shortPath),
+      displayPath: redactText(scrubParents(projectEntry.shortPath, scrubNames)),
       isRedacted: false,
       sensitive: Boolean(projectEntry.sensitive),
     };

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parseArgs } from '../src/args.mjs';
 import { scanInventory, collectFacts } from '../src/collectors/index.mjs';
 import { mergeCliPrivacyFlags } from '../src/privacy.mjs';
 import { writeReportFile } from '../src/render/render.mjs';
@@ -14,42 +15,6 @@ process.emitWarning = (warning, ...args) => {
   if (/SQLite is an experimental feature/i.test(msg)) return;
   return origEmitWarning(warning, ...args);
 };
-
-const REPEATABLE_FLAGS = new Set(['exclude', 'mask', 'alias', 'redact']);
-
-function parseArgs(argv) {
-  const positional = [];
-  const flags = {};
-  const assignFlag = (key, val) => {
-    if (REPEATABLE_FLAGS.has(key) && typeof flags[key] === 'string' && typeof val === 'string') {
-      flags[key] = `${flags[key]},${val}`;
-    } else {
-      flags[key] = val;
-    }
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    if (token.startsWith('--')) {
-      const body = token.slice(2);
-      const eqIdx = body.indexOf('=');
-      if (eqIdx > 0) {
-        assignFlag(body.slice(0, eqIdx), body.slice(eqIdx + 1));
-        continue;
-      }
-      const key = body;
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) {
-        assignFlag(key, true);
-      } else {
-        assignFlag(key, next);
-        i += 1;
-      }
-    } else {
-      positional.push(token);
-    }
-  }
-  return { command: positional[0] || 'help', flags };
-}
 
 function expandHomePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return filePath;
@@ -85,6 +50,23 @@ async function readStdin() {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
   }
   return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+/**
+ * The numbered list the user saw in `scan`. Without --inventory a missing or unusable list is
+ * fine: collect only insists on it when a rule refers to a project by number.
+ */
+function loadInventory(explicitPath, defaultPath, year) {
+  const abs = resolveFilePath(explicitPath || defaultPath);
+  let inventory = null;
+  try {
+    inventory = JSON.parse(fs.readFileSync(abs, 'utf8'));
+  } catch (err) {
+    if (explicitPath) throw new Error(`Cannot read the scan list ${abs} (${err.code || 'invalid JSON'}).`);
+  }
+  if (inventory?.year === year && Array.isArray(inventory.projects)) return inventory;
+  if (explicitPath) throw new Error(`${abs} is not a scan list for ${year}.`);
+  return null;
 }
 
 function getOpenCommand(filePath) {
@@ -254,12 +236,16 @@ Default output dir: ~/agent-report-2026-output/ (keeps business Git repos clean)
 Usage:
   agent-report-2026 scan    [--year 2026] [--tz Asia/Shanghai] [--home <dir>] [--out <path>]
   agent-report-2026 collect [--year 2026] [--tz Asia/Shanghai] [--home <dir>] [--config <privacy.json>]
+                            [--inventory <inventory.json>]
                             [--auto-safe] [--exclude id1,id2] [--alias id1=Name,id2] [--mask id3]
                             [--redact word1,word2] [--hide-cost] [--drop-excluded-totals]
                             [--share-safe] [--poster panorama|card] [--no-git] [--out <path>]
   agent-report-2026 render  [--facts <path>] [--insights <path> | --insights-json <json> | --insights-stdin]
                             [--out <path>] [--overwrite]
   agent-report-2026 demo    [--year 2026] [--out <path>] [--overwrite]
+
+Project numbers (p1, p2...) are the ones printed by the last scan of the same year.
+Join several items with commas. Unknown options, projects or numbers stop the run.
 `);
 }
 
@@ -324,6 +310,7 @@ async function main() {
       year,
       timeZone,
       privacy,
+      inventory: loadInventory(strFlag('inventory', ''), path.join(defaultOutDir, 'inventory.json'), year),
       includeGit: !flags['no-git'],
     });
     const out = writeJson(strFlag('out', path.join(defaultOutDir, 'facts.json')), facts);

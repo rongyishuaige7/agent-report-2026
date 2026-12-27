@@ -7,6 +7,8 @@ import {
   detectSensitivity,
   assignCodename,
   createRedactor,
+  bindProjectRules,
+  createNameScrubber,
 } from '../privacy.mjs';
 import { collectClaude, AGENT_META as CLAUDE_META } from './claude.mjs';
 import { collectCodex, AGENT_META as CODEX_META } from './codex.mjs';
@@ -125,7 +127,7 @@ function groupRawProjects(sessions) {
     const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
     let entry = map.get(bucket.key);
     if (!entry) {
-      const sens = bucket.nonProject ? { sensitive: false, reason: '' } : detectSensitivity(bucket.path, s.gitRemote);
+      const sens = bucket.nonProject ? { sensitive: false, reason: '' } : detectSensitivity(bucket.path);
       entry = {
         key: bucket.key,
         path: bucket.path,
@@ -142,6 +144,12 @@ function groupRawProjects(sessions) {
         agentCounts: new Map(),
       };
       map.set(bucket.key, entry);
+    }
+    // Only some clients record the Git remote, so the first session of a project cannot decide alone
+    if (!entry.nonProject && !entry.sensitive && s.gitRemote) {
+      const sens = detectSensitivity('', s.gitRemote);
+      entry.sensitive = sens.sensitive;
+      entry.sensitiveReason = sens.reason;
     }
     entry.sessions += 1;
     if (typeof s.totalTokens === 'number') {
@@ -264,13 +272,13 @@ export async function scanInventory({
   };
 }
 
-function extractTopPhrases(promptSamples, redactor) {
+function extractTopPhrases(promptSamples, sanitizeText) {
   const freq = new Map();
   let lenSum = 0;
   let lenCnt = 0;
 
   for (const raw of promptSamples) {
-    const clean = redactor.redactText(raw).replace(/\s+/g, ' ').trim();
+    const clean = sanitizeText(raw).replace(/\s+/g, ' ').trim();
     if (!clean) continue;
     lenSum += clean.length;
     lenCnt += 1;
@@ -305,6 +313,7 @@ export async function collectFacts({
   year = new Date().getFullYear(),
   timeZone,
   privacy = {},
+  inventory = null,
   includeGit = true,
 } = {}) {
   const redactor = createRedactor(privacy);
@@ -320,40 +329,55 @@ export async function collectFacts({
   const sanitizedProjects = [];
   const allowedGitPaths = [];
   let excludedProjectCount = 0;
-  let realIdx = 0;
 
-  rawProjects.forEach((proj) => {
-    if (proj.nonProject) {
-      // Ephemeral/generic directories count toward global totals, never pollute workspace rankings or Git scans
-      projectLookup.set(proj.key, { raw: proj, sanitized: { excluded: false, nonProject: true } });
-      return;
-    }
-    const assignedId = `p${realIdx + 1}`;
-    const entryWithId = { ...proj, id: assignedId, suggestedAlias: assignCodename(realIdx) };
-    const san = redactor.sanitizeProject(entryWithId, realIdx);
-    realIdx += 1;
+  // Ephemeral/generic directories count toward global totals, never pollute workspace rankings or Git scans
+  for (const proj of rawProjects.filter((p) => p.nonProject)) {
+    projectLookup.set(proj.key, { raw: proj, sanitized: { excluded: false, nonProject: true } });
+  }
 
-    projectLookup.set(proj.key, { raw: entryWithId, sanitized: san });
-    projectLookup.set(proj.path || proj.shortPath, { raw: entryWithId, sanitized: san });
-    projectLookup.set(proj.name, { raw: entryWithId, sanitized: san });
+  // Decide what happens to every project first: names hidden by one rule must vanish everywhere
+  const realProjects = rawProjects.filter((p) => !p.nonProject);
+  const { ids, rules, unseen } = bindProjectRules(redactor.config.projects, realProjects, inventory);
+  const planOf = (proj, id) => {
+    const entry = { ...proj, id, suggestedAlias: assignCodename(Number(id.slice(1)) - 1) };
+    return { entry, policy: redactor.resolveProjectPolicy(entry, rules.get(proj.shortPath)) };
+  };
+  const plans = realProjects.map((proj) => planOf(proj, ids.get(proj.shortPath)));
+  const scrubNames = createNameScrubber(
+    [...plans, ...unseen.map((p) => planOf(p, p.id))]
+      .filter(({ policy }) => policy.action !== 'public')
+      .map(({ entry, policy }) => ({ name: entry.name, label: policy.action === 'alias' ? policy.alias : '' }))
+  );
+
+  for (const { entry, policy } of plans) {
+    const san = redactor.sanitizeProject(entry, policy, scrubNames);
+    projectLookup.set(entry.key, { raw: entry, sanitized: san });
     if (san.excluded) {
       excludedProjectCount += 1;
-    } else {
-      if (proj.path) allowedGitPaths.push(proj.path);
-      sanitizedProjects.push({
-        id: san.id,
-        action: san.action,
-        displayName: san.displayName,
-        displayPath: san.displayPath,
-        isRedacted: san.isRedacted,
-        sensitive: san.sensitive,
-        sessions: proj.sessions,
-        tokens: proj.tokens,
-        costUsd: redactor.config.hideCost ? null : proj.costUsd,
-        primaryAgent: proj.primaryAgent,
-      });
+      continue;
     }
-  });
+    if (entry.path) allowedGitPaths.push(entry.path);
+    sanitizedProjects.push({
+      id: san.id,
+      action: san.action,
+      displayName: san.displayName,
+      displayPath: san.displayPath,
+      isRedacted: san.isRedacted,
+      sensitive: san.sensitive,
+      sessions: entry.sessions,
+      tokens: entry.tokens,
+      costUsd: redactor.config.hideCost ? null : entry.costUsd,
+      primaryAgent: entry.primaryAgent,
+    });
+  }
+
+  // Someone who picked projects one by one should hear about names that were not on the list
+  const reported = sanitizedProjects.slice(0, 10);
+  if (inventory && rules.size) {
+    const listed = new Set(inventory.projects.map((p) => p.id));
+    const late = reported.filter((p) => p.action === 'public' && !listed.has(p.id)).map((p) => p.id);
+    if (late.length) warnings.push(`Not in the scan list and kept public: ${late.join(', ')}. Add a rule for them if they are private.`);
+  }
 
   const gitStats = includeGit
     ? collectGitStats({ workspacePaths: allowedGitPaths, year })
@@ -369,7 +393,7 @@ export async function collectFacts({
   // Decide which sessions contribute to global totals
   const countedSessions = sessions.filter((s) => {
     const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
-    const match = projectLookup.get(bucket.key) || projectLookup.get(bucket.name);
+    const match = projectLookup.get(bucket.key);
     const isExcluded = match?.sanitized?.excluded === true;
     if (isExcluded && !redactor.config.keepExcludedTotals) return false;
     return true;
@@ -379,7 +403,7 @@ export async function collectFacts({
   const allowedPromptSamples = [];
   for (const s of countedSessions) {
     const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
-    const match = projectLookup.get(bucket.key) || projectLookup.get(bucket.name);
+    const match = projectLookup.get(bucket.key);
     if (match?.sanitized?.excluded) continue;
     if (Array.isArray(s.promptSamples)) {
       allowedPromptSamples.push(...s.promptSamples);
@@ -529,7 +553,10 @@ export async function collectFacts({
       };
     });
 
-  const { avgPromptLength, topPhrases } = extractTopPhrases(allowedPromptSamples, redactor);
+  const { avgPromptLength, topPhrases } = extractTopPhrases(
+    allowedPromptSamples,
+    (text) => redactor.redactText(scrubNames(text))
+  );
 
   return {
     schemaVersion: 1,
@@ -567,7 +594,7 @@ export async function collectFacts({
       gitAiCommitRatioPct: gitStats.gitAiCommitRatioPct,
     },
     agents,
-    projects: sanitizedProjects.slice(0, 10),
+    projects: reported,
     hourly,
     heatmap,
     topPhrases,

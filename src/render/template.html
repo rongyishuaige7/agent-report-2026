@@ -748,7 +748,7 @@
     const shareText = (a) => (a.unmetered ? '—' : a.share > 0 && a.share < .5 ? '<1%' : `${Math.round(a.share)}%`);
 
     const PROJECTS = FACTS.projects || [];
-    const PHRASES = (FACTS.topPhrases || []).filter((p) => p.text && p.count > 0);
+    const PHRASES = (FACTS.topPhrases || []).filter((p) => p.text && p.count > 0).map((p, i) => ({ ...p, key: `phrase${i}` }));
     const HOURLY = Array.from({ length: 24 }, (_, h) => FACTS.hourly?.[h] || 0);
     const HOUR_TOTAL = HOURLY.reduce((a, b) => a + b, 0);
     const PEAK_HOUR = SUM.peakHour ?? HOURLY.indexOf(Math.max(...HOURLY));
@@ -841,8 +841,8 @@
       .join('');
     const sealedPlain = (text) => splitSealed(text).map((s) => (s.cover ? '██' : s.text)).join('');
 
-    /* Sentences written by the user's agent may mention projects, so every one of them is
-       addressed by key and re-rendered whenever a seal changes. */
+    /* Sentences written by the user's agent, and the user's own catchphrases, may mention projects,
+       so every one of them is addressed by key and re-rendered whenever a seal changes. */
     const FREE_TEXT = {
       persona: INSIGHTS.personaTitle,
       verdict: INSIGHTS.verdict,
@@ -856,6 +856,7 @@
       FREE_TEXT[`title${i}`] = m.title;
       FREE_TEXT[`desc${i}`] = m.desc;
     });
+    for (const p of PHRASES) FREE_TEXT[p.key] = p.text;
     const freeText = (key) => `<span data-free="${key}">${sealedHtml(FREE_TEXT[key])}</span>`;
 
     // =====================================================
@@ -1425,20 +1426,21 @@
           const short = others.filter((p) => Array.from(p.text).length <= 10).slice(0, 3);
           const lead = FREE_TEXT.habit
             ? `${freeText('habit')}${b.unit > 1 ? ` ${holeUnit(b.unit, '次')}` : ''}`
-            : (b.unit > 1 ? holeUnit(b.unit, '次') : Array.from(top.text).length > 8 ? '每个孔，都是你说过的一次。' : `每个孔，都是你说过的一次「${esc(top.text)}」。`);
+            : (b.unit > 1 ? holeUnit(b.unit, '次') : Array.from(top.text).length > 8 ? '每个孔，都是你说过的一次。' : `每个孔，都是你说过的一次「${freeText(top.key)}」。`);
           return {
             phrase: top.text,
             value: top.count,
             unit: '次',
             tag: FREE_TEXT.headline ? freeText('headline') : '',
             cap: '',
-            note: lead + (short.length ? `<br>${short.map((p) => `「${esc(p.text)}」<b>${num(p.count)}</b>`).join('　')}` : ''),
+            note: lead + (short.length ? `<br>${short.map((p) => `「${freeText(p.key)}」<b>${num(p.count)}</b>`).join('　')}` : ''),
           };
         },
+        /** Set again by syncSeals: a sealed name changes the length of the phrase. */
         text(b, q, { quote, text }) {
-          const { size, lines, leads } = setPhrase(`「${q.phrase}」`, quote.w, quote.h, quote.cap);
+          const { size, lines, leads } = setPhrase(`「${sealedPlain(PHRASES[0].text)}」`, quote.w, quote.h, quote.cap);
           const h = size * lines.length * 1.12;
-          return `<p class="quote" ${vars({ x: text.x + text.ink, y: quote.base - h, w: quote.w + 14, t: size.toFixed(1) })}>${lines.map((l, i) => `<span style="margin-left:${(-leads[i]).toFixed(3)}em">${esc(l)}</span>`).join('')}</p>`;
+          return `<p class="quote" data-quote ${vars({ x: text.x + text.ink, y: quote.base - h, w: quote.w + 14, t: size.toFixed(1) })}>${lines.map((l, i) => `<span style="margin-left:${(-leads[i]).toFixed(3)}em">${esc(l)}</span>`).join('')}</p>`;
         },
         read(b, q, { row, frac, done, held, hot }) {
           if (held) return { value: q.value, line: '' };
@@ -1841,7 +1843,8 @@
       function speak() {
         const { q, kind } = cards[step];
         const plain = document.createElement('div');
-        plain.innerHTML = kind === 'finale' ? `${freeText('persona')}。${freeText('tip')}` : `${q.phrase ? `「${esc(q.phrase)}」` : ''}${num(q.value)} ${q.unit}。${q.cap || ''}。${q.note}`;
+        plain.innerHTML = kind === 'finale' ? `${freeText('persona')}。${freeText('tip')}` : `${q.phrase ? `「${esc(sealedPlain(q.phrase))}」` : ''}${num(q.value)} ${q.unit}。${q.cap || ''}。${q.note}`;
+        $$('[data-free]', plain).forEach((el) => { el.textContent = sealedPlain(FREE_TEXT[el.dataset.free]); }); // the note was written before any seal
         $('#announce').textContent = `第 ${step + 1} 张，共 ${cards.length} 张。${plain.textContent}`;
       }
 
@@ -2763,7 +2766,7 @@
               }
 
               if (PHRASES.length) {
-                const pStrip = PHRASES.slice(0, 3).map((p) => `「${p.text}」×${num(p.count)}`).join('   ');
+                const pStrip = PHRASES.slice(0, 3).map((p) => `「${sealedPlain(p.text)}」×${num(p.count)}`).join('   ');
                 type(c, `高频口头禅   ${pStrip}`, 56, 1228, { size: 19, weight: 500, alpha: .86, max: RIGHT - 56 });
               }
             } else {
@@ -2843,14 +2846,14 @@
           return {
             cells,
             draw(c) {
-              const text = `「${top.text}」`;
+              const text = `「${sealedPlain(top.text)}」`;
               c.font = `800 100px ${ZH}`;
               const size = Math.min(82, ((w - 60) / c.measureText(text).width) * 100);
               type(c, text, 44 - size * .42, 110, { size, weight: 800 });
               const end = 44 + type(c, num(top.count), 44, 170, { size: 42, weight: 700, font: DIN });
               type(c, '次，说得最多的一句', end + 10, 168, { size: 23, weight: 500, alpha: .88 });
               if (others.length) {
-                const line = others.map((p) => `「${p.text}」${num(p.count)}`).join('  ');
+                const line = others.map((p) => `「${sealedPlain(p.text)}」${num(p.count)}`).join('  ');
                 type(c, line, 44, h - 24, { size: 18, weight: 500, alpha: .84, max: w - 88 });
               }
             },
@@ -3091,7 +3094,7 @@
           <p class="small" style="margin-top:8px">${freeText('habit')}</p>
           <div class="rows" style="--rows:${PHRASES.length}">${PHRASES.map((p) => `
             <div class="row">
-              <div class="who"><span class="t">${esc(p.text)}</span></div>
+              <div class="who"><span class="t">${freeText(p.key)}</span></div>
               <div class="val">${num(p.count)}</div>
               ${run(p.count)}
             </div>`).join('')}</div>
@@ -3436,6 +3439,7 @@
       });
       $$('[data-path]').forEach((el) => { el.textContent = pathText(PROJECTS.find((q) => q.id === el.dataset.path)); });
       $$('[data-free]').forEach((el) => { el.innerHTML = sealedHtml(FREE_TEXT[el.dataset.free]); });
+      $$('[data-quote]').forEach((el) => { el.outerHTML = CARDS.phrases.text(null, null, Deck.geo); });
       $$('[data-cost]').forEach((el) => {
         el.classList.toggle('on', costHidden());
         if (costHidden()) {

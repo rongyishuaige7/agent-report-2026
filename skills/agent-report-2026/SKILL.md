@@ -49,6 +49,8 @@ Supported shortcut flags:
 - `--redact word1,word2` (global keyword replacement)
 - `--hide-cost`, `--drop-excluded-totals`, `--share-safe`, `--poster panorama|card`, `--no-git`
 
+Project numbers refer to the last `scan` of the same year. A mistyped option, project name or number exits with an error and writes nothing: fix the flag and rerun, never drop the rule.
+
 If using `--config <privacy.json>` instead, strict schema validation enforces only these top-level keys: `projects`, `redactKeywords`, `hideCost`, `keepExcludedTotals`, `defaultShareSafe`, `autoSafe`, `language`, `preferredPoster`.
 
 Stdout directly returns a compact ~2 KB sanitized `brief` (without the 365-day heatmap). Do not read `facts.json`.

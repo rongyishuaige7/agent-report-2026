@@ -5,7 +5,7 @@ const SENSITIVE_PATTERNS = [
   { re: /\b(corp|company|internal|intranet|enterprise|prod|production)\b/i, reason: '命中企业/内部目录关键词' },
   { re: /\b(client|customer|vendor|contract|nda|billing|fintech|clearing|paygate|bank)\b/i, reason: '命中客户/商业敏感词' },
   { re: /\b(private|secret|vault|confidential|personal|salary|tax|hr)\b/i, reason: '位于私密目录' },
-  { re: /\/(work|jobs|office|clients)\//i, reason: '位于工作目录层级' },
+  { re: /\/(work|jobs|office|clients)\//i, reason: '位于工作目录层级', foldersOnly: true },
   { re: /(公司|企业|内部|内网|生产环境|正式环境|政务|军工|国企|外包)/, reason: '命中中文企业/内部关键词' },
   { re: /(客户|甲方|合同|保密|商务|商业|电商|跨境|结算|支付|清算|金融|银行|账单|财务|税务|营收|投研|量化)/, reason: '命中中文商业/客户敏感词' },
   { re: /(私密|机密|私人|个人隐私|薪酬|薪资|工资|人事|简历|病历|护照|证件)/, reason: '命中中文私密目录关键词' },
@@ -62,14 +62,28 @@ export function deriveProjectName(rawPath) {
   return base || norm;
 }
 
+const PUBLIC_GIT_HOSTS = ['github.com', 'gitlab.com', 'gitee.com', 'codeberg.org'];
+
+/** The server in a Git address, or '' when the address is a folder on this machine. */
+function gitHost(remote) {
+  if (/^file:/i.test(remote)) return '';
+  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:]+)/i.exec(remote);
+  if (url) return url[1].toLowerCase();
+  const scp = /^(?:[^/\\@:]+@)?([^/\\@:]{2,}):/.exec(remote); // git@host:repo; a single letter is a Windows drive
+  return scp ? scp[1].toLowerCase() : '';
+}
+
 export function detectSensitivity(rawPath, gitRemote = '') {
-  const haystack = `${rawPath || ''} ${gitRemote || ''}`;
-  for (const { re, reason } of SENSITIVE_PATTERNS) {
-    if (re.test(haystack)) {
+  const remote = String(gitRemote || '').trim();
+  const host = gitHost(remote);
+  // Where a local clone was copied from says nothing about the project; its own path is checked anyway
+  const address = host ? remote : '';
+  for (const { re, reason, foldersOnly } of SENSITIVE_PATTERNS) {
+    if (re.test(rawPath || '') || (!foldersOnly && re.test(address))) {
       return { sensitive: true, reason };
     }
   }
-  if (gitRemote && !/github\.com|gitlab\.com|gitee\.com|codeberg\.org/i.test(gitRemote)) {
+  if (host && !PUBLIC_GIT_HOSTS.some((name) => host === name || host.endsWith(`.${name}`))) {
     return { sensitive: true, reason: '命中自建/内网 Git 远端' };
   }
   return { sensitive: false, reason: '' };

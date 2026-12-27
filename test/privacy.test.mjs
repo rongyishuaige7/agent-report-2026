@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from '../src/args.mjs';
 import { scanInventory, collectFacts } from '../src/collectors/index.mjs';
-import { mergeCliPrivacyFlags, validatePrivacyConfig, createNameScrubber } from '../src/privacy.mjs';
+import { mergeCliPrivacyFlags, validatePrivacyConfig, createNameScrubber, detectSensitivity } from '../src/privacy.mjs';
 import { withTmpDir, claudeSession, blankDshSession, createSqliteDb, OPTS } from './helpers.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
@@ -174,3 +174,20 @@ test('CLI: a bad rule exits with an error and writes no facts', () => withTmpDir
   assert.equal(good.status, 0, good.stderr);
   assert.equal(fs.readFileSync(factsPath, 'utf8').includes('alpha-secret'), false);
 }));
+
+test('a Git address flags a project for its server or its words, not for its folders', () => {
+  const flagged = (remote, folder = '/Users/dev/code/app') => detectSensitivity(folder, remote).sensitive;
+  const open = [
+    '', 'https://github.com/me/app.git', 'git@github.com:me/app.git', 'ssh://git@ssh.github.com:443/me/app.git',
+    'https://user:token@gitlab.com/me/app', 'https://github.com/work/app.git',
+    '/Users/dev/work/app', 'file:///Users/dev/jobs/app.git', '../clients/app', 'C:\\work\\app', 'C:/work/app',
+  ];
+  for (const remote of open) assert.equal(flagged(remote), false, remote);
+  const closed = [
+    'https://git.example.io/team/app.git', 'git@10.0.0.8:team/app.git', 'ssh://git@code.example.io:2222/app.git', 'gitea:team/app.git',
+    'https://git.example.io/mirrors/github.com/app.git', 'https://github.com.example.io/app.git', // only look public
+    'https://github.com/acme-internal/app.git', 'git@github.com:big-bank/app.git',
+  ];
+  for (const remote of closed) assert.equal(flagged(remote), true, remote);
+  assert.equal(flagged('https://github.com/me/app.git', '/Users/dev/work/app'), true, 'the folder of the project itself still counts');
+});

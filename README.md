@@ -17,13 +17,13 @@
 
 1. 盘点并问清隐私：执行 `npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai`（国内超时加 `--registry=https://registry.npmmirror.com`）。不要读盘打开 inventory.json，直接把 stdout 返回的客户端、时间范围和 topProjects（p1~p12）整理成简表给我，然后暂停等我一次回复：回「全公开」或「自动脱敏」，或指定排除/代号/打码编号、敏感词、海报样式（panorama/card）及是否隐藏费用。若遇沙箱拦截或 totalSessions 为 0，立即停止并说明原因，严禁编造数据；若返回 warnings 请原样告知。
 2. 一行脱敏采集（预留 ≥90 秒超时）：把我的回复直接转成参数运行 `npx --offline @rongyi7/agent-report-2026 collect --year 2026 --tz Asia/Shanghai [--auto-safe] [--exclude ...] [--alias ...] [--mask ...] [--redact ...] [--hide-cost] [--poster panorama|card]`（未提及项按默认，不要追问第二轮）。不要读完整 facts.json，只用 stdout 返回的精简 brief。
-3. 渲染离线报告：仅根据 brief 撰写平实中文洞察 JSON（personaTitle、verdict、promptStyleHeadline、promptStyleNote、moments[2~3条，区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay，严禁还原已排除/打码名]、nextYearTip），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 管道生成单文件离线网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后若环境允许直接执行返回的 openCommand 帮我打开，并附上 HTML 路径（提醒我网页封条仅遮画面和导出图，外发 HTML 原文件需在采集时硬脱敏）。
+3. 渲染离线报告：仅根据 brief 撰写平实中文洞察 JSON（personaTitle ≤14字、verdict ≤80字、promptStyleHeadline ≤14字、promptStyleNote ≤40字、moments[2~3条，每条 date、title ≤18字、desc ≤55字，区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay，严禁还原已排除/打码名]、nextYearTip ≤50字；写长了卡片会截断），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 管道生成单文件离线网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后若环境允许直接执行返回的 openCommand 帮我打开，并附上 HTML 路径（提醒我网页封条仅遮画面和导出图，外发 HTML 原文件需在采集时硬脱敏）。
 ```
 
 ### 超短转发版（适合微信群 / 朋友圈 / 私信直接复制）
 
 ```text
-帮我生成 2026 年本地 Coding Agent 年度报告（全程本地只读、不碰任何密钥、不上传数据）：先跑 `npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai`（超时加 `--registry=https://registry.npmmirror.com`）把项目清单发我确认打码/排除；确认后用 `npx --offline @rongyi7/agent-report-2026 collect` 按我要求脱敏采集；最后仅据 brief 写中文年度洞察并通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线网页并帮我打开。
+帮我生成 2026 年本地 Coding Agent 年度报告（全程本地只读、不碰任何密钥、不上传数据）：先跑 `npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai`（超时加 `--registry=https://registry.npmmirror.com`）把项目清单发我确认打码/排除；确认后用 `npx --offline @rongyi7/agent-report-2026 collect` 按我要求脱敏采集；最后仅据 brief 写中文年度洞察（字数按 brief 里的 insightLimits）并通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线网页并帮我打开。
 ```
 
 <details>
@@ -33,7 +33,7 @@
 请帮我极速生成 2026 年本地 Coding Agent 年度报告（自动脱敏敏感工作区，全程本地只读离线，不中断追问，严禁读取 .env / auth.json / 密钥 / Cookie，严禁外传数据；如遇沙箱拦截或 totalSessions 为 0 立即停止并回报原因，如有 warnings 原样告知）：
 
 1. 执行脱敏采集（预留 ≥90 秒超时；如只自己看想保留全部原名，可去掉 `--auto-safe`）：`npx -y @rongyi7/agent-report-2026@latest collect --year 2026 --tz Asia/Shanghai --auto-safe`（国内超时加 `--registry=https://registry.npmmirror.com`）。
-2. 不要读取完整 facts.json，直接根据 stdout 返回的 brief 撰写平实中文洞察 JSON（personaTitle、verdict、promptStyleHeadline、promptStyleNote、moments[区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay]、nextYearTip，缺失指标不编造），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线单文件网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后如环境允许直接执行 openCommand 打开，并附上 HTML 路径（提醒网页封条仅遮画面与导出图，外发原 HTML 需在采集时硬脱敏）。
+2. 不要读取完整 facts.json，直接根据 stdout 返回的 brief 撰写平实中文洞察 JSON（personaTitle ≤14字、verdict ≤80字、promptStyleHeadline ≤14字、promptStyleNote ≤40字、moments[2~3条，每条 date、title ≤18字、desc ≤55字，区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay]、nextYearTip ≤50字；写长了卡片会截断，缺失指标不编造），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线单文件网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后如环境允许直接执行 openCommand 打开，并附上 HTML 路径（提醒网页封条仅遮画面与导出图，外发原 HTML 需在采集时硬脱敏）。
 ```
 
 </details>
@@ -46,7 +46,7 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only lo
 
 1. Metadata scan & privacy check: run `npx -y @rongyi7/agent-report-2026@latest scan --year 2026` (add `--registry=https://registry.npmmirror.com` if npm times out). Do not read inventory.json—present a concise table of detected clients, dateRange, and topProjects (p1..p12) from stdout, then pause for one reply: `public` / `auto-safe`, or specific exclude/alias/mask IDs, redact keywords, poster style (`panorama`/`card`), and whether to hide cost. If blocked by sandbox or totalSessions is 0, stop and report why without fabricating data; surface any warnings verbatim.
 2. Hard-redacted collect (allow >=90s timeout): map my reply to flags and run `npx --offline @rongyi7/agent-report-2026 collect --year 2026 [--auto-safe] [--exclude ...] [--alias ...] [--mask ...] [--redact ...] [--hide-cost] [--poster panorama|card]` (use defaults for omitted items, no second round). Do not read full facts.json—use only `brief` from stdout.
-3. Render offline HTML: compose insights JSON from `brief` (`personaTitle`, `verdict`, `promptStyleHeadline`, `promptStyleNote`, `moments` [highlight `heaviestTokenDay` separately from `busiestDay`, never reintroduce excluded/masked names], `nextYearTip`) and pipe into `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` (on Windows PowerShell/CMD, write `~/agent-report-2026-output/insights.json` and pass `--insights`). Open the file using the returned `openCommand` if supported, report the HTML path, and remind me that in-page seal tapes only mask the screen and exported PNGs.
+3. Render offline HTML: compose insights JSON from `brief` (`personaTitle`, `verdict`, `promptStyleHeadline`, `promptStyleNote`, `moments` [2-3 items with `date`, `title`, `desc`; highlight `heaviestTokenDay` separately from `busiestDay`, never reintroduce excluded/masked names], `nextYearTip`; stay within `brief.insightLimits`, counted in Chinese characters, so English may use twice as many letters) and pipe into `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` (on Windows PowerShell/CMD, write `~/agent-report-2026-output/insights.json` and pass `--insights`). Open the file using the returned `openCommand` if supported, report the HTML path, and remind me that in-page seal tapes only mask the screen and exported PNGs.
 ```
 
 </details>
@@ -75,6 +75,7 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only lo
   - 「逐张读」由一把尺子逐行往下读，自动翻页，卡片可以拖、甩、点；「摊开看」把全年铺在桌上，可以只看一个客户端，也可以逐天、逐小时查看；
   - 拉右上角的灯绳关灯，孔里亮起当天主力客户端的颜色；
   - 键盘：`←` `→` 翻页，`↑` `↓` 逐行读，`空格` 停或继续，`Home` `End` 到首尾，`L` 开关灯。
+- **文案长短都放得下**：AI 写的句子超出卡片时，先略微缩小字号，再放不下就用省略号收尾，「摊开看」里始终是全文。`collect` 的摘要会给出每段的字数上限（`insightLimits`），`render` 遇到超长的句子会在 `warnings` 里点名。
 - **两张海报**：年度全景长图（1080×1920，含全年每一天）与精选战绩卡片（1080×1440），按当前的灯光和封条导出 PNG。
 
 ## 支持的本地数据源

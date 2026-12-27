@@ -6,6 +6,7 @@ import { parseArgs } from '../src/args.mjs';
 import { scanInventory, collectFacts } from '../src/collectors/index.mjs';
 import { mergeCliPrivacyFlags } from '../src/privacy.mjs';
 import { writeReportFile } from '../src/render/render.mjs';
+import { INSIGHT_LIMITS, findLongInsights } from '../src/insights.mjs';
 import { buildYearCalendarDates } from '../src/time.mjs';
 
 // Silence only Node's experimental SQLite stderr banner so CLI JSON output stays clean
@@ -339,6 +340,8 @@ async function main() {
         return item;
       }),
       topPhrases: facts.topPhrases,
+      // The fields render expects, with the most Chinese characters each card can show (Latin counts as half)
+      insightLimits: INSIGHT_LIMITS,
     };
 
     printJson({
@@ -390,10 +393,17 @@ async function main() {
       outPath,
       overwrite: Boolean(flags.overwrite),
     });
+    const long = findLongInsights(insights);
     printJson({
       ok: true,
       out: finalPath,
       openCommand: getOpenCommand(finalPath),
+      ...(long.length ? {
+        warnings: [
+          ...long,
+          `Cards shrink or cut these texts; the spread view shows them in full. To fix, shorten them and render again with --out "${finalPath}" --overwrite.`,
+        ],
+      } : {}),
     });
     return;
   }

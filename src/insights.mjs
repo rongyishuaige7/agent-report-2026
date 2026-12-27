@@ -4,6 +4,42 @@
  * Never fabricates missing metrics.
  */
 
+/**
+ * How long each sentence can be and still fit its card, phones included. Counted in Chinese
+ * characters; Latin letters, digits and spaces are half as wide and count as half.
+ */
+export const INSIGHT_LIMITS = {
+  personaTitle: 14,
+  verdict: 80,
+  promptStyleHeadline: 14,
+  promptStyleNote: 40,
+  'moments[].title': 18,
+  'moments[].desc': 55,
+  nextYearTip: 50,
+};
+
+export function textWidth(text) {
+  let halves = 0;
+  for (const ch of String(text ?? '')) halves += ch.codePointAt(0) < 0x2e80 && !/[\u2010-\u2027]/.test(ch) ? 1 : 2;
+  return Math.ceil(halves / 2);
+}
+
+/** One line per sentence that its card will have to shrink or cut short. */
+export function findLongInsights(insights) {
+  if (!insights || typeof insights !== 'object') return [];
+  const out = [];
+  const check = (name, limit, text) => {
+    const width = textWidth(text);
+    if (width > limit) out.push(`${name}: ${width} characters, the card has room for ${limit}`);
+  };
+  for (const [key, limit] of Object.entries(INSIGHT_LIMITS)) {
+    const [list, field] = key.split('[].');
+    if (!field) check(key, limit, insights[key]);
+    else if (Array.isArray(insights[list])) insights[list].forEach((item, i) => check(`${list}[${i}].${field}`, limit, item?.[field]));
+  }
+  return out;
+}
+
 export function buildDefaultInsights(facts) {
   const s = facts.summary || {};
   const agents = facts.agents || [];

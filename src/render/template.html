@@ -201,7 +201,11 @@
       letter-spacing: .03em;
       margin-bottom: calc(6 * var(--u));
     }
-    .note { font: 400 max(11px, calc(13.5 * var(--u)))/1.75 var(--zh); text-wrap: pretty; opacity: .88; margin-top: calc(8 * var(--u)); }
+    .note { font: 400 max(11px, calc(13.5 * var(--u) * var(--fit, 1)))/1.75 var(--zh); text-wrap: pretty; opacity: .88; margin-top: calc(8 * var(--u)); }
+    .say .note.rest { margin-top: 0; }
+    /* Set by fitText when a sentence is longer than its card has room for */
+    .cut { display: -webkit-box !important; -webkit-line-clamp: var(--lines); -webkit-box-orient: vertical; overflow: hidden; }
+    .tag.cut { width: fit-content; }
     .note b { font: 700 1.14em/1 var(--din); letter-spacing: .01em; }
     .sealed-once .seal-tip { display: none; }
     .lab {
@@ -233,15 +237,13 @@
       margin-top: calc(4 * var(--u));
       opacity: .88;
       display: -webkit-box;
-      -webkit-line-clamp: 2;
+      -webkit-line-clamp: var(--lines, 2);
       -webkit-box-orient: vertical;
       overflow: hidden;
     }
     :is([data-shape="tall"], [data-shape="low"]) .mitem { padding-top: calc(10 * var(--u)); }
     :is([data-shape="tall"], [data-shape="low"]) .mitem .mtitle { font-size: max(12px, calc(14.5 * var(--u))); }
     :is([data-shape="tall"], [data-shape="low"]) .mitem .mdesc { font-size: max(10.5px, calc(11.5 * var(--u))); line-height: 1.48; }
-    [data-shape="tall"] .card[data-kind="moments"] .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    [data-shape="low"] .card[data-kind="moments"] .note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
     /* Which colour is which client; only meaningful, and only visible, in the dark */
     .keys { display: flex; flex-wrap: wrap; gap: .5em 1.1em; font: 500 calc(12 * var(--u))/1.2 var(--zh); opacity: var(--n); }
@@ -315,7 +317,7 @@
     [data-shape="tall"] .lead { font-size: max(12.5px, calc(14.5 * var(--u))); }
     :is([data-shape="tall"], [data-shape="low"]) .cap { font-size: calc(17.4 * var(--u)); }
     :is([data-shape="tall"], [data-shape="low"]) .tag { font-size: max(11px, calc(13 * var(--u))); padding: calc(3 * var(--u)) calc(8 * var(--u)); margin-bottom: calc(4 * var(--u)); }
-    :is([data-shape="tall"], [data-shape="low"]) .note { font-size: max(11px, calc(12.8 * var(--u))); line-height: 1.66; margin-top: calc(5 * var(--u)); }
+    :is([data-shape="tall"], [data-shape="low"]) .note { font-size: max(11px, calc(12.8 * var(--u) * var(--fit, 1))); line-height: 1.66; margin-top: calc(5 * var(--u)); }
     :is([data-shape="tall"], [data-shape="low"]) .txt > .keys { gap: .4em .9em; font-size: max(9px, calc(10 * var(--u))); }
 
     /* Bottom deck dock: page counter + prev/next + first-card gesture hint */
@@ -371,14 +373,15 @@
     .fin { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; height: calc(var(--h) * var(--u)); }
     .fin .kicker { position: static; width: auto; margin-bottom: calc(8 * var(--u)); }
     .fin h3 { font: 800 calc(var(--t, 50) * var(--u))/1.16 var(--zh); letter-spacing: -.025em; text-wrap: balance; }
-    .fin .note { font-size: calc(14.5 * var(--u)); max-width: 30em; margin: calc(10 * var(--u)) 0 calc(14 * var(--u)); }
+    .fin .note { flex: none; font-size: calc(14.5 * var(--u) * var(--fit, 1)); max-width: 30em; margin: calc(10 * var(--u)) 0 calc(14 * var(--u)); }
     .poster-tabs { display: flex; gap: calc(16 * var(--u)); margin-bottom: calc(14 * var(--u)); font: 600 max(12px, calc(13.5 * var(--u)))/1.2 var(--zh); }
     .poster-tabs button { position: relative; padding: calc(4 * var(--u)) 0 calc(6 * var(--u)); opacity: .66; transition: opacity .16s; white-space: nowrap; }
     .poster-tabs button:hover, .poster-tabs button[aria-pressed="true"] { opacity: 1; }
     .poster-tabs button::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--red); transform: scaleX(0); transform-origin: 0 50%; transition: transform .24s cubic-bezier(.3, .9, .3, 1); }
     .poster-tabs button[aria-pressed="true"]::after { transform: none; }
     .acts { display: flex; gap: calc(10 * var(--u)); }
-    :is([data-shape="tall"], [data-shape="low"]) .fin .note { font-size: max(11px, calc(12.5 * var(--u))); margin: calc(5 * var(--u)) 0 calc(8 * var(--u)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    :is([data-shape="tall"], [data-shape="low"]) .fin .kicker { display: none; } /* the dock already says which card this is */
+    :is([data-shape="tall"], [data-shape="low"]) .fin .note { font-size: max(11px, calc(12.5 * var(--u) * var(--fit, 1))); margin: calc(5 * var(--u)) 0 calc(8 * var(--u)); }
     :is([data-shape="tall"], [data-shape="low"]) .poster-tabs { gap: calc(12 * var(--u)); margin-bottom: calc(8 * var(--u)); font-size: max(11px, calc(12 * var(--u))); }
     .act {
       height: max(40px, calc(44 * var(--u)));
@@ -470,6 +473,7 @@
     .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 24px 56px; align-items: start; }
     .hero h2 { font: 800 clamp(32px, 3.9vw, 48px)/1.16 var(--zh); letter-spacing: -.025em; text-wrap: balance; }
     .hero .verdict { font: 400 15px/1.85 var(--zh); text-wrap: pretty; margin-top: 14px; max-width: 38em; }
+    .hero .verdict + .verdict { margin-top: 8px; }
     .code { height: 176px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 22px 24px; margin-top: 34px; }
     .stats b { display: block; font: 700 40px/1 var(--din); letter-spacing: -.01em; white-space: nowrap; }
@@ -1424,16 +1428,19 @@
         copy(b) {
           const [top, ...others] = PHRASES;
           const short = others.filter((p) => Array.from(p.text).length <= 10).slice(0, 3);
+          const unit = b.unit > 1 ? holeUnit(b.unit, '次') : '';
+          const also = short.map((p) => `「${freeText(p.key)}」<b>${num(p.count)}</b>`).join('　');
           const lead = FREE_TEXT.habit
-            ? `${freeText('habit')}${b.unit > 1 ? ` ${holeUnit(b.unit, '次')}` : ''}`
-            : (b.unit > 1 ? holeUnit(b.unit, '次') : Array.from(top.text).length > 8 ? '每个孔，都是你说过的一次。' : `每个孔，都是你说过的一次「${freeText(top.key)}」。`);
+            ? freeText('habit')
+            : unit || (Array.from(top.text).length > 8 ? '每个孔，都是你说过的一次。' : `每个孔，都是你说过的一次「${freeText(top.key)}」。`);
           return {
             phrase: top.text,
             value: top.count,
             unit: '次',
             tag: FREE_TEXT.headline ? freeText('headline') : '',
             cap: '',
-            note: lead + (short.length ? `<br>${short.map((p) => `「${freeText(p.key)}」<b>${num(p.count)}</b>`).join('　')}` : ''),
+            note: lead,
+            rest: `${FREE_TEXT.habit ? unit : ''}${also ? `<span class="also">${also}</span>` : ''}`,
           };
         },
         /** Set again by syncSeals: a sealed name changes the length of the phrase. */
@@ -1560,6 +1567,48 @@
     /** In the pile every card rests on the next one; that is the colour seen through its holes. */
     const stockUnder = (kind) => STOCK[KINDS[(KINDS.indexOf(kind) + 1) % KINDS.length]] || STOCK.year;
 
+    /** Sentences written by an agent come in any length. One that runs past its room is set a little
+        smaller, and if that is not enough it ends in an ellipsis; the spread has it in full. */
+    function fitText(card, { u, LH, name }) {
+      const { txt, b, kind } = card;
+      const note = $('.note', txt);
+      const lineOf = (el) => parseFloat(getComputedStyle(el).lineHeight);
+      const cut = (el, lines) => {
+        el.style.setProperty('--lines', Math.max(1, lines));
+        el.classList.add('cut');
+      };
+      for (const item of $$('.mitem', txt)) {
+        const desc = $('.mdesc', item);
+        desc.style.setProperty('--lines', Math.max(1, Math.floor((item.clientHeight - desc.offsetTop - 8 * u) / lineOf(desc))));
+      }
+
+      const say = $('.say', txt);
+      const fin = $('.fin', txt);
+      const tag = $('.tag', txt);
+      const also = $('.also', txt);
+      for (const el of [note, tag]) el?.classList.remove('cut');
+      if (also) also.hidden = false;
+      if (tag && tag.offsetHeight > lineOf(tag) * 3) cut(tag, 2);
+
+      // Pixels left between the text and whatever it must not touch; negative when it runs over.
+      // The last card is set from the bottom up, so there the text grows towards the holes above it.
+      const ceiling = kind === 'finale' ? Math.max(...b.cells.map((q) => q.y + q.h)) + 6 : 0;
+      const floor = name === 'tall' && b.rows.length ? b.rows[0].y - 8 : LH - 16;
+      const spare = () => (fin
+        ? fin.offsetTop + Math.min(...[...fin.children].filter((el) => el.offsetHeight).map((el) => el.offsetTop)) - ceiling * u
+        : floor * u - say.offsetTop - say.offsetHeight);
+      for (const size of [1, .94, .88]) {
+        txt.style.setProperty('--fit', size);
+        if (spare() >= 0) return;
+      }
+      const linesLeft = () => Math.floor((note.offsetHeight + spare()) / lineOf(note) + .05);
+      if (also && linesLeft() < 2) {
+        also.hidden = true;
+        if (spare() >= 0) return;
+      }
+      cut(note, linesLeft());
+    }
+
     // =====================================================
     // DECK: a pile of cards, a reading ruler, and a pair of hands
     // =====================================================
@@ -1653,7 +1702,7 @@
           <p class="line" ${vars({ x: inkX, y: text.line, w: 330 })}></p>
           ${q.lead ? `<p class="lead" ${vars({ x: inkX, y: text.lead, w: at.w })}>${q.lead}</p>` : ''}
           <p class="num" data-size="${numSize}" data-max="${at.max}" ${vars({ x: text.x, y: numY })}><span class="v">${num(q.value)}</span><small>${q.unit}</small></p>
-          <div class="say" ${vars({ x: inkX, y: sayY, w: at.w })}>${q.tag ? `<p class="tag">${q.tag}</p>` : ''}${q.cap ? `<p class="cap">${q.cap}</p>` : ''}<p class="note">${q.note}</p></div>
+          <div class="say" ${vars({ x: inkX, y: sayY, w: at.w })}>${q.tag ? `<p class="tag">${q.tag}</p>` : ''}${q.cap ? `<p class="cap">${q.cap}</p>` : ''}<p class="note">${q.note}</p>${q.rest ? `<p class="note rest">${q.rest}</p>` : ''}</div>
           ${q.keys ? `<p class="keys" ${vars(keys)}>${q.keys}</p>` : ''}`;
       }
 
@@ -1728,6 +1777,9 @@
         card.lead(card.value.textContent[0]);
       }
 
+      const WRITTEN = ['phrases', 'moments', 'finale']; // the cards that carry an agent's sentences
+      const fit = () => cards.filter((c) => WRITTEN.includes(c.kind)).forEach((c) => fitText(c, geo));
+
       function mount() {
         geo = measure();
         stale = false;
@@ -1740,6 +1792,7 @@
         cards = KINDS.map(createCard);
         stage.append(...cards.map((c) => c.el));
         cards.forEach(setFigure);
+        fit();
         glowLayer = cards[0].layer('glow');
         flashLayer = cards[0].layer('flash');
         litCard = null;
@@ -1843,7 +1896,7 @@
       function speak() {
         const { q, kind } = cards[step];
         const plain = document.createElement('div');
-        plain.innerHTML = kind === 'finale' ? `${freeText('persona')}。${freeText('tip')}` : `${q.phrase ? `「${esc(sealedPlain(q.phrase))}」` : ''}${num(q.value)} ${q.unit}。${q.cap || ''}。${q.note}`;
+        plain.innerHTML = kind === 'finale' ? `${freeText('persona')}。${freeText('tip')}` : `${q.phrase ? `「${esc(sealedPlain(q.phrase))}」` : ''}${num(q.value)} ${q.unit}。${q.cap || ''}。${q.note}${q.rest || ''}`;
         $$('[data-free]', plain).forEach((el) => { el.textContent = sealedPlain(FREE_TEXT[el.dataset.free]); }); // the note was written before any seal
         $('#announce').textContent = `第 ${step + 1} 张，共 ${cards.length} 张。${plain.textContent}`;
       }
@@ -2244,7 +2297,8 @@
         measure, mount, deal, frame, key, go, jump, bake, drop, lightUp, setPlaying,
         repaintFlash: () => { lastRow = -1; },
         invalidate: () => { stale = true; },
-        refresh: () => { if (stale) mount(); },
+        refresh: () => { if (stale) mount(); else fit(); },
+        fit,
         get step() { return step; },
         get cards() { return cards; },
         get geo() { return geo; },
@@ -3038,7 +3092,7 @@
         const figure = (v) => (v === 'cost' ? '<span class="seal flat" data-cost><span class="t"></span><span class="patch"></span></span>' : v);
         return sheet('finale', `
           <div class="hero">
-            <div><h2>${freeText('persona')}</h2><p class="verdict">${freeText('verdict')}</p></div>
+            <div><h2>${freeText('persona')}</h2><p class="verdict">${freeText('verdict')}</p>${FREE_TEXT.tip !== FREE_TEXT.verdict ? `<p class="verdict">${freeText('tip')}</p>` : ''}</div>
             <div class="code" aria-hidden="true"></div>
           </div>
           <div class="stats">${stats.map(([value, unit, notes]) => `<div><b>${figure(value)}${unit ? `<small>${unit}</small>` : ''}</b><p>${notes.filter(Boolean).join('，')}</p></div>`).join('')}</div>`);
@@ -3441,6 +3495,7 @@
       $$('[data-path]').forEach((el) => { el.textContent = pathText(PROJECTS.find((q) => q.id === el.dataset.path)); });
       $$('[data-free]').forEach((el) => { el.innerHTML = sealedHtml(FREE_TEXT[el.dataset.free]); });
       $$('[data-quote]').forEach((el) => { el.outerHTML = CARDS.phrases.text(null, null, Deck.geo); });
+      if (state.view === 'story') Deck.fit(); // tape is not as wide as the name under it
       $$('[data-cost]').forEach((el) => {
         el.classList.toggle('on', costHidden());
         if (costHidden()) {

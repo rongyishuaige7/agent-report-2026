@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { safeReaddir, pathExists, noteDenied } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'dsh',
@@ -40,14 +41,6 @@ function hasZstdCli() {
   return cachedZstdCli;
 }
 
-function safeReaddir(dir) {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
 function discoverDshHomes(homeDir) {
   const candidates = [path.join(homeDir, '.dsh')];
   if (homeDir === os.homedir() && process.env.DSH_HOME && process.env.DSH_HOME.trim()) {
@@ -62,7 +55,7 @@ function discoverDshHomes(homeDir) {
     const resolved = path.resolve(p);
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    if (fs.existsSync(path.join(resolved, 'sessions'))) homes.push(resolved);
+    if (pathExists(path.join(resolved, 'sessions'))) homes.push(resolved);
   }
   return homes;
 }
@@ -314,7 +307,8 @@ export async function collectDsh({
         try {
           stat = fs.statSync(fp);
           if (!stat.isFile() || stat.size === 0 || stat.mtime.getFullYear() < year) continue;
-        } catch {
+        } catch (err) {
+          noteDenied(fp, err);
           continue;
         }
 
@@ -337,6 +331,7 @@ export async function collectDsh({
         let currentModel = '';
         let turns = 0;
         let stepTurns = new Set();
+        const activeDates = new Set();
         const promptSamples = [];
         // Deduplicate streaming + final usage per (turn, step), and rollback on llm/retry-started
         const usageByStep = new Map();
@@ -405,6 +400,7 @@ export async function collectDsh({
               const mb = b || headerBucket;
               if (!mb || mb.year !== year) return true;
               if (!earliestBucket || mb.ms < earliestBucket.ms) earliestBucket = mb;
+              activeDates.add(mb.date);
               turns += 1;
               if (includePrompts && promptSamples.length < 30) {
                 const txt = extractUserText(rec.data?.content ?? rec.content);
@@ -458,7 +454,8 @@ export async function collectDsh({
             }
             return true;
           });
-        } catch {
+        } catch (err) {
+          noteDenied(fp, err);
           continue;
         }
 
@@ -552,6 +549,7 @@ export async function collectDsh({
           linesAdded: null,
           linesRemoved: null,
           promptSamples,
+          activeDates: Array.from(activeDates),
           ...(hasTokens ? { dailyTokensByDate } : {}),
         });
       }

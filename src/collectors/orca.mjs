@@ -1,7 +1,7 @@
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
+import { pathExists } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'orca',
@@ -29,7 +29,7 @@ function discoverOrcaDbs(homeDir) {
     const resolved = path.resolve(p);
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    if (fs.existsSync(resolved)) found.push(resolved);
+    if (pathExists(resolved)) found.push(resolved);
   }
   return found;
 }

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { noteDenied, pathExists } from './logfiles.mjs';
 
 let nodeSqliteLoader = null;
 let cachedPythonCmd = undefined;
@@ -11,9 +13,11 @@ export function resetSqliteWarnings() {
 
 export function getSqliteWarnings() {
   if (!unreadableDbs.size) return [];
-  return [
-    `Detected ${unreadableDbs.size} local SQLite database(s) that could not be read (Node < 22 without Python/sqlite3). Upgrade to Node 22+ or install Python 3 / sqlite3 CLI.`,
-  ];
+  const names = Array.from(new Set(Array.from(unreadableDbs, (p) => path.basename(p)))).join(', ');
+  const hint = nodeSqliteLoader || cachedPythonCmd
+    ? 'The file may be locked or damaged.'
+    : 'Upgrade to Node 22+ or install Python 3 / sqlite3 CLI.';
+  return [`Could not read ${unreadableDbs.size} SQLite database(s): ${names}. ${hint} Their sessions are missing from this report.`];
 }
 
 async function getNodeSqlite() {
@@ -58,7 +62,13 @@ function resolvePythonCmd() {
  * Handles active WAL locks gracefully via immutable fallback when needed.
  */
 export async function querySqliteReadOnly(dbPath, sql, params = []) {
-  if (!dbPath || !fs.existsSync(dbPath)) return [];
+  if (!dbPath || !pathExists(dbPath)) return [];
+  try {
+    fs.accessSync(dbPath, fs.constants.R_OK);
+  } catch (err) {
+    noteDenied(dbPath, err);
+    return [];
+  }
 
   // 1. Native Node 22+ node:sqlite (fastest, zero child process)
   const DatabaseSync = await getNodeSqlite();
@@ -86,7 +96,7 @@ export async function querySqliteReadOnly(dbPath, sql, params = []) {
         'p, q, args_json = sys.argv[1], sys.argv[2], sys.argv[3]',
         'args = json.loads(args_json)',
         'qp = quote(p.replace("\\\\", "/"))',
-        'rows = []',
+        'rows = None',
         'for uri in (f"file:{qp}?mode=ro", f"file:{qp}?immutable=1"):',
         '    try:',
         '        con = sqlite3.connect(uri, uri=True, timeout=2.0)',
@@ -96,6 +106,7 @@ export async function querySqliteReadOnly(dbPath, sql, params = []) {
         '        break',
         '    except Exception:',
         '        pass',
+        'if rows is None: sys.exit(1)',
         'print(json.dumps(rows, ensure_ascii=False))',
       ].join('\n');
       const out = execFileSync(
@@ -129,9 +140,7 @@ export async function querySqliteReadOnly(dbPath, sql, params = []) {
     }
   }
 
-  if (!DatabaseSync && !pyCmd) {
-    unreadableDbs.add(dbPath);
-  }
+  unreadableDbs.add(dbPath);
   return [];
 }
 

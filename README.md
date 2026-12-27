@@ -64,7 +64,7 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only lo
 ## 核心特性
 
 - **多端统一聚合（单端亦可顺畅出片）**：一次汇总 Claude Code、Antigravity（含多实例与真实工作区/模型映射）、Codex（支持 `CODEX_HOME`、新版 SQLite 与 `rollout_path` 按日拆分）、DSH（支持 v1~v4 多帧拼接 `.zstd` 原生解压与 fork 防重）、OpenCode（兼容 `session_v2` / `session_message`）、Orca（自动按 `providerHandleChain` 防重）、Cursor（含 AI 代码贡献比）以及非排除项目的本地 Git 提交统计。即使本机只装了其中任意一个客户端，页面与双海报也会自动切为单端视角。
-- **跨日按事件日拆日**：精准区分「单日算力巅峰（`heaviestTokenDay`）」与「单日高频协作（`busiestDay`）」，不把跨多天长会话的累计 Token 虚堆到创建日。
+- **跨日按事件日拆日**：精准区分「单日算力巅峰（`heaviestTokenDay`）」与「单日高频协作（`busiestDay`）」，不把跨多天长会话的累计 Token 虚堆到创建日。一次会话跨几天，就在这几天各算开工一天，所以每日会话数相加会大于会话总数。
 - **双保险隐私脱敏**：
   - 采集阶段在数据进入模型上下文与写入 HTML 前物理替换敏感名称与关键词，口头禅和上级目录里出现的已隐藏项目名也一并替换；
   - 参数、配置字段、项目名或编号写错会直接报错并停止，不会带着没生效的规则出报告；
@@ -88,9 +88,9 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only lo
 | DSH | `$DSH_HOME/sessions/` 与 `~/.dsh/sessions/*/*/*.jsonl(.zstd)`（支持 v1~v4 多帧拼接 `.zstd` 原生解压、fork 继承事件防重、`(turn, step)` 用量去重与 `workspace.json` 工作区映射） |
 | Orca | `~/Library/Application Support/orca/`、`~/.config/orca/`、`%APPDATA%/orca/` 下的 `agent-session-domain.db`（自动防重，不重复统计已有原生客户端记录） |
 | Cursor | `~/.cursor/ai-tracking/ai-code-tracking.db` |
-| Local Git | 仅针对非排除的本地活跃工作区执行只读 `git log --numstat`（传 `--no-git` 可关闭） |
+| Local Git | 仅针对非排除的本地活跃工作区执行只读 `git log --numstat`（同一仓库的多个 worktree 与克隆按提交去重；传 `--no-git` 可关闭） |
 
-> 推荐运行环境：Node.js 22.15+（自带原生 `node:sqlite` 与 `zlib.zstdDecompressSync`，零依赖即可完整读取 SQLite 与 DSH `.zstd`）。Node 18/20 会自动回退本机 Python 3 / `sqlite3` / `zstd` CLI；若缺失依赖会在输出 `warnings` 中明确提示。
+> 推荐运行环境：Node.js 22.15+（自带原生 `node:sqlite` 与 `zlib.zstdDecompressSync`，零依赖即可完整读取 SQLite 与 DSH `.zstd`）。Node 18/20 会自动回退本机 Python 3 / `sqlite3` / `zstd` CLI；缺失依赖、目录无权读取、数据库损坏或 Git 超时都会在输出 `warnings` 中明确提示。
 
 ## 手动 CLI 与 Skill 用法
 

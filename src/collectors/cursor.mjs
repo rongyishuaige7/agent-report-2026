@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
+import { pathExists } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'cursor',
@@ -10,7 +10,7 @@ export const AGENT_META = {
 
 export async function collectCursor({ homeDir, year, bucketer }) {
   const trackingDb = path.join(homeDir, '.cursor', 'ai-tracking', 'ai-code-tracking.db');
-  if (!fs.existsSync(trackingDb)) return { sessions: [], extraMetrics: {} };
+  if (!pathExists(trackingDb)) return { sessions: [], extraMetrics: {} };
 
   const tables = await listSqliteTables(trackingDb);
   const sessions = [];

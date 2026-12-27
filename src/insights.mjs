@@ -51,7 +51,7 @@ export function buildDefaultInsights(facts) {
     moments.push({
       date: s.busiestDay.date,
       title: `单日最高频 ${s.busiestDay.sessions} 次会话`,
-      desc: `当天一共发起 ${s.busiestDay.sessions} 次会话${s.busiestDay.tokens ? `，吞吐 ${fmtTok(s.busiestDay.tokens)} token` : ''}，是全年最密集的多线调度日。`,
+      desc: `当天有 ${s.busiestDay.sessions} 次会话在推进${s.busiestDay.tokens ? `，吞吐 ${fmtTok(s.busiestDay.tokens)} token` : ''}，是全年最密集的多线调度日。`,
     });
   }
   if ((s.longestStreak || 0) >= 3 && s.streakRange) {

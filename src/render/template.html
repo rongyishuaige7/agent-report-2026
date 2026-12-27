@@ -3111,7 +3111,8 @@
       }
 
       const monthly = (id) => Array.from({ length: 12 }, (_, m) => DAYS.reduce((t, d) => t + (d.month === m ? d.by[id] || 0 : 0), 0));
-      const monthsText = (a) => monthly(a.id).map((n, m) => (n ? `${m + 1}月 ${num(n)} 次` : '')).filter(Boolean).join('，');
+      const monthsText = (a) => Array.from({ length: 12 }, (_, m) => DAYS.filter((d) => d.month === m && d.by[a.id] > 0).length)
+        .map((n, m) => (n ? `${m + 1}月 ${n} 天` : '')).filter(Boolean).join('，');
 
       // ---------- holes ----------
       function boxIn(el, holder) {

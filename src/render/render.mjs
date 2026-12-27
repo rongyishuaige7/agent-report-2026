@@ -35,7 +35,8 @@ export function resolveSafeOutputPath(targetPath, { overwrite = false } = {}) {
 export function renderReportHtml({ facts, insights }) {
   const template = fs.readFileSync(TEMPLATE_PATH, 'utf8');
   const mergedInsights = mergeInsights(facts, insights);
-  const payload = { facts, insights: mergedInsights };
+  const { warnings, ...shown } = facts; // notes about this machine, not for whoever receives the file
+  const payload = { facts: shown, insights: mergedInsights };
   const serialized = safeInlineJson(payload);
   return template.replace('__AGENT_WRAPPED_PAYLOAD__', () => serialized);
 }

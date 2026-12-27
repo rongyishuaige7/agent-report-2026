@@ -1,7 +1,7 @@
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
+import { pathExists } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'opencode',
@@ -45,7 +45,7 @@ function discoverOpenCodeDbs(homeDir) {
     const resolved = path.resolve(p);
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    if (fs.existsSync(resolved)) found.push(resolved);
+    if (pathExists(resolved)) found.push(resolved);
   }
   return found;
 }
@@ -53,6 +53,12 @@ function discoverOpenCodeDbs(homeDir) {
 async function readUserMessages(dbPath, tables, includePrompts) {
   const turnMap = new Map();
   const promptMap = new Map();
+  const timeMap = new Map(); // session -> when each of its user messages was sent
+  const noteTime = (sid, time) => {
+    if (time == null) return;
+    if (!timeMap.has(sid)) timeMap.set(sid, []);
+    timeMap.get(sid).push(time);
+  };
 
   if (tables.has('session_message')) {
     const cols = await listSqliteColumns(dbPath, 'session_message');
@@ -66,7 +72,11 @@ async function readUserMessages(dbPath, tables, includePrompts) {
           if (r.session_id) turnMap.set(String(r.session_id), Number(r.cnt || 0));
         }
       } else {
-        const select = cols.has('data') ? 'session_id, data' : "session_id, '' AS data";
+        const select = [
+          'session_id',
+          cols.has('data') ? 'data' : "'' AS data",
+          cols.has('time_created') ? 'time_created' : 'NULL AS time_created',
+        ].join(', ');
         const rows = await querySqliteReadOnly(
           dbPath,
           `SELECT ${select} FROM session_message WHERE type = 'user'`
@@ -75,6 +85,7 @@ async function readUserMessages(dbPath, tables, includePrompts) {
           const sid = String(r.session_id || '');
           if (!sid) continue;
           turnMap.set(sid, (turnMap.get(sid) || 0) + 1);
+          noteTime(sid, r.time_created);
           if (typeof r.data === 'string' && r.data.startsWith('{')) {
             try {
               const obj = JSON.parse(r.data);
@@ -99,15 +110,18 @@ async function readUserMessages(dbPath, tables, includePrompts) {
   if (tables.has('message')) {
     const cols = await listSqliteColumns(dbPath, 'message');
     if (cols.has('session_id') && cols.has('data')) {
-      const rows = await querySqliteReadOnly(dbPath, 'SELECT session_id, data FROM message');
+      const time = cols.has('time_created') ? 'time_created' : 'NULL AS time_created';
+      const rows = await querySqliteReadOnly(dbPath, `SELECT session_id, data, ${time} FROM message`);
+      const covered = new Set(turnMap.keys()); // already counted from session_message
       for (const r of rows) {
         const sid = String(r.session_id || '');
-        if (!sid || turnMap.has(sid)) continue;
+        if (!sid || covered.has(sid)) continue;
         if (typeof r.data === 'string' && r.data.startsWith('{')) {
           try {
             const obj = JSON.parse(r.data);
             if (obj.role === 'user') {
               turnMap.set(sid, (turnMap.get(sid) || 0) + 1);
+              noteTime(sid, r.time_created);
             }
           } catch {
             // ignore
@@ -117,7 +131,7 @@ async function readUserMessages(dbPath, tables, includePrompts) {
     }
   }
 
-  return { turnMap, promptMap };
+  return { turnMap, promptMap, timeMap };
 }
 
 export async function collectOpenCode({ homeDir, year, bucketer, includePrompts = false, inventoryOnly = false }) {
@@ -131,8 +145,8 @@ export async function collectOpenCode({ homeDir, year, bucketer, includePrompts 
     const sessionTables = ['session_v2', 'session'].filter((t) => tables.has(t));
     if (!sessionTables.length) continue;
 
-    const { turnMap, promptMap } = inventoryOnly
-      ? { turnMap: new Map(), promptMap: new Map() }
+    const { turnMap, promptMap, timeMap } = inventoryOnly
+      ? { turnMap: new Map(), promptMap: new Map(), timeMap: new Map() }
       : await readUserMessages(dbPath, tables, includePrompts);
 
     for (const tbl of sessionTables) {
@@ -192,6 +206,7 @@ export async function collectOpenCode({ homeDir, year, bucketer, includePrompts 
           linesAdded: typeof r.summary_additions === 'number' ? r.summary_additions : null,
           linesRemoved: typeof r.summary_deletions === 'number' ? r.summary_deletions : null,
           promptSamples: promptMap.get(sid) || [],
+          activeDates: (timeMap.get(sid) || []).map(bucketer.bucket).filter((d) => d?.year === year).map((d) => d.date),
         });
       }
     }

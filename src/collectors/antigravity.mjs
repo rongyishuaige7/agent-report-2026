@@ -1,42 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
+import { safeReaddir, pathExists, readHeadUtf8, extractFastField, noteDenied } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'antigravity',
   name: 'Antigravity',
   color: '#5cb8a8',
 };
-
-function safeReaddir(dir) {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
-function readHeadUtf8(filePath, maxBytes = 2048) {
-  let fd;
-  try {
-    fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.allocUnsafe(maxBytes);
-    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
-    return buf.toString('utf8', 0, bytesRead);
-  } catch {
-    return '';
-  } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
-  }
-}
-
-function extractFastField(text, key) {
-  const re = new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`);
-  const m = re.exec(text);
-  return m ? m[1] : '';
-}
 
 function extractFastNum(text, key) {
   const re = new RegExp(`"${key}"\\s*:\\s*([0-9]+)`);
@@ -80,7 +51,7 @@ function parseWorkspaceUri(rawUris) {
 
 function discoverProfiles(homeDir) {
   const geminiRoot = path.join(homeDir, '.gemini');
-  if (!fs.existsSync(geminiRoot)) return [];
+  if (!pathExists(geminiRoot)) return [];
 
   const profiles = [];
   const entries = safeReaddir(geminiRoot).filter(
@@ -92,11 +63,13 @@ function discoverProfiles(homeDir) {
     for (const rootDir of [base, path.join(base, 'antigravity-cli')]) {
       const brainDir = path.join(rootDir, 'brain');
       const summaryDb = path.join(rootDir, 'conversation_summaries.db');
-      if (fs.existsSync(brainDir) || fs.existsSync(summaryDb)) {
+      const hasBrain = pathExists(brainDir);
+      const hasSummary = pathExists(summaryDb);
+      if (hasBrain || hasSummary) {
         profiles.push({
           profile: ent.name,
-          brainDir: fs.existsSync(brainDir) ? brainDir : null,
-          summaryDb: fs.existsSync(summaryDb) ? summaryDb : null,
+          brainDir: hasBrain ? brainDir : null,
+          summaryDb: hasSummary ? summaryDb : null,
         });
       }
     }
@@ -199,7 +172,8 @@ export async function collectAntigravity({
       try {
         stat = fs.statSync(transcriptPath);
         if (!stat.isFile() || stat.mtime.getFullYear() < year) continue;
-      } catch {
+      } catch (err) {
+        noteDenied(transcriptPath, err);
         continue;
       }
 
@@ -236,7 +210,8 @@ export async function collectAntigravity({
       let raw;
       try {
         raw = fs.readFileSync(transcriptPath, 'utf8');
-      } catch {
+      } catch (err) {
+        noteDenied(transcriptPath, err);
         continue;
       }
 
@@ -250,6 +225,7 @@ export async function collectAntigravity({
       const promptSamples = [];
       const modelWeights = new Map();
       const dailyTokensByDate = {};
+      const activeDates = new Set();
 
       const lines = raw.split('\n');
       for (let i = 0; i < lines.length; i++) {
@@ -266,6 +242,7 @@ export async function collectAntigravity({
           const b = bucketer.bucket(extractFastField(line, 'created_at') || extractFastField(line, 'timestamp'));
           if (!b || b.year !== year) continue;
           if (!earliest || b.ms < earliest.ms) earliest = b;
+          activeDates.add(b.date);
           if (isUser) turns += 1;
           let lineTot = 0;
           if (hasTok) {
@@ -302,6 +279,7 @@ export async function collectAntigravity({
         const b = bucketer.bucket(rec.created_at ?? rec.timestamp);
         if (!b || b.year !== year) continue;
         if (!earliest || b.ms < earliest.ms) earliest = b;
+        activeDates.add(b.date);
 
         if (rec.type === 'USER_INPUT') {
           turns += 1;
@@ -366,6 +344,7 @@ export async function collectAntigravity({
         linesAdded: null,
         linesRemoved: null,
         promptSamples,
+        activeDates: Array.from(activeDates),
         ...(hasTokenData ? { dailyTokensByDate } : {}),
       });
     }

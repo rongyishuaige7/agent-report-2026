@@ -19,6 +19,7 @@ import { collectDsh, AGENT_META as DSH_META } from './dsh.mjs';
 import { collectOrca, AGENT_META as ORCA_META } from './orca.mjs';
 import { collectGitStats } from './git.mjs';
 import { resetSqliteWarnings, getSqliteWarnings } from '../sqlite.mjs';
+import { takeDenied, deniedWarning } from '../logfiles.mjs';
 
 // Orca runs LAST so it can deterministically deduplicate native-provider handles
 const COLLECTORS = [
@@ -35,13 +36,14 @@ const AGENT_META_BY_ID = Object.fromEntries(COLLECTORS.map((c) => [c.meta.id, c.
 
 async function gatherRaw({ homeDir, year, timeZone, includePrompts, inventoryOnly = false }) {
   resetSqliteWarnings();
+  takeDenied();
   const bucketer = createTimeBucketer(timeZone);
   const allSessions = [];
   const mergedExtras = {};
   const warnings = [];
   const seenExternalIds = new Set();
 
-  for (const { fn } of COLLECTORS) {
+  for (const { meta, fn } of COLLECTORS) {
     try {
       const { sessions, extraMetrics, warnings: colWarnings } = await fn({
         homeDir,
@@ -63,9 +65,13 @@ async function gatherRaw({ homeDir, year, timeZone, includePrompts, inventoryOnl
       }
       if (extraMetrics) Object.assign(mergedExtras, extraMetrics);
       if (Array.isArray(colWarnings) && colWarnings.length) warnings.push(...colWarnings);
-    } catch {
-      // Never fail the whole scan due to one client's partial/corrupt files
+    } catch (err) {
+      // One client's corrupt files must not fail the whole scan, but the gap has to be known.
+      // The message itself may contain a path, so only the kind of error is passed on.
+      warnings.push(`${meta.name}: could not be scanned (${err?.code || err?.name || 'unknown error'}). Its sessions are missing from this report.`);
     }
+    const denied = takeDenied();
+    if (denied.length) warnings.push(deniedWarning(meta.name, denied, homeDir));
   }
 
   warnings.push(...getSqliteWarnings());
@@ -328,6 +334,7 @@ export async function collectFacts({
   const projectLookup = new Map();
   const sanitizedProjects = [];
   const allowedGitPaths = [];
+  const excludedGitPaths = [];
   let excludedProjectCount = 0;
 
   // Ephemeral/generic directories count toward global totals, never pollute workspace rankings or Git scans
@@ -354,6 +361,7 @@ export async function collectFacts({
     projectLookup.set(entry.key, { raw: entry, sanitized: san });
     if (san.excluded) {
       excludedProjectCount += 1;
+      if (entry.path) excludedGitPaths.push(entry.path);
       continue;
     }
     if (entry.path) allowedGitPaths.push(entry.path);
@@ -380,7 +388,7 @@ export async function collectFacts({
   }
 
   const gitStats = includeGit
-    ? collectGitStats({ workspacePaths: allowedGitPaths, year })
+    ? collectGitStats({ workspacePaths: allowedGitPaths, excludedPaths: excludedGitPaths, year })
     : {
         gitReposCount: null,
         gitCommits: null,
@@ -388,7 +396,11 @@ export async function collectFacts({
         gitLinesRemoved: null,
         gitAiCoAuthoredCommits: null,
         gitAiCommitRatioPct: null,
+        warnings: [],
       };
+  warnings.push(...gitStats.warnings);
+  const deniedRepos = takeDenied().length;
+  if (deniedRepos) warnings.push(`Git: permission denied for ${deniedRepos} project folder(s). Commit and line totals are incomplete.`);
 
   // Decide which sessions contribute to global totals
   const countedSessions = sessions.filter((s) => {
@@ -412,6 +424,14 @@ export async function collectFacts({
 
   // Aggregate daily, hourly, agent, model, and totals
   const dailyMap = new Map();
+  const dayOf = (date) => {
+    let day = dailyMap.get(date);
+    if (!day) {
+      day = { date, total: 0, tokens: 0, byAgent: {} };
+      dailyMap.set(date, day);
+    }
+    return day;
+  };
   const hourly = new Array(24).fill(0);
   const agentAgg = new Map();
   const modelAgg = new Map();
@@ -448,26 +468,16 @@ export async function collectFacts({
       hasAnyCost = true;
     }
 
-    // Daily bucket (credit cross-day usage tokens to each event's actual local date when provided)
-    let day = dailyMap.get(s.date);
-    if (!day) {
-      day = { date: s.date, total: 0, tokens: 0, byAgent: {} };
-      dailyMap.set(s.date, day);
+    // A session counts on every day it was used: three days in one session are three working days.
+    // Daily counts therefore add up to more than totalSessions.
+    const tokensByDate = s.dailyTokensByDate || {};
+    for (const date of new Set([s.date, ...(s.activeDates || []), ...Object.keys(tokensByDate)])) {
+      const day = dayOf(date);
+      day.total += 1;
+      day.byAgent[s.agentId] = (day.byAgent[s.agentId] || 0) + 1;
+      day.tokens += tokensByDate[date] || 0;
     }
-    day.total += 1;
-    day.byAgent[s.agentId] = (day.byAgent[s.agentId] || 0) + 1;
-    if (s.dailyTokensByDate && typeof s.dailyTokensByDate === 'object') {
-      for (const [dKey, dTok] of Object.entries(s.dailyTokensByDate)) {
-        let tDay = dailyMap.get(dKey);
-        if (!tDay) {
-          tDay = { date: dKey, total: 0, tokens: 0, byAgent: {} };
-          dailyMap.set(dKey, tDay);
-        }
-        tDay.tokens += dTok;
-      }
-    } else if (typeof s.totalTokens === 'number') {
-      day.tokens += s.totalTokens;
-    }
+    if (!s.dailyTokensByDate && typeof s.totalTokens === 'number') dayOf(s.date).tokens += s.totalTokens;
 
     // Agent bucket
     let ag = agentAgg.get(s.agentId);

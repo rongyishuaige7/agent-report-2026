@@ -1,38 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
+import { safeReaddir, pathExists, readHeadUtf8, forEachLine, extractFastField, noteDenied } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'claude',
   name: 'Claude Code',
   color: '#e07b53',
 };
-
-const STREAM_THRESHOLD_BYTES = 32 * 1024 * 1024;
-
-function safeReaddir(dir) {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
-function readHeadUtf8(filePath, maxBytes = 65536) {
-  let fd;
-  try {
-    fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.allocUnsafe(maxBytes);
-    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
-    return buf.toString('utf8', 0, bytesRead);
-  } catch {
-    return '';
-  } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
-  }
-}
 
 function isHumanUserMessage(content) {
   if (typeof content === 'string') return content.trim().length > 0;
@@ -62,12 +36,6 @@ function decodeClaudeProjectDir(dirName) {
   return dirName.replace(/^-/, '/').replace(/-/g, '/');
 }
 
-function extractFastField(line, key) {
-  const re = new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`);
-  const m = re.exec(line);
-  return m ? m[1] : '';
-}
-
 function extractFastNum(line, key) {
   const re = new RegExp(`"${key}"\\s*:\\s*([0-9.]+)`);
   const m = re.exec(line);
@@ -84,30 +52,9 @@ function discoverClaudeRoots(homeDir) {
   const roots = [];
   for (const ent of entries) {
     const p = path.join(homeDir, ent.name, 'projects');
-    if (fs.existsSync(p)) roots.push(p);
+    if (pathExists(p)) roots.push(p);
   }
   return roots;
-}
-
-async function forEachLine(filePath, fileSize, onLine) {
-  if (fileSize <= STREAM_THRESHOLD_BYTES) {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const lines = raw.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      onLine(lines[i], i);
-    }
-    return;
-  }
-
-  // Stream huge JSONL files (> 32 MB, even > 1 GB) without hitting V8 max string length
-  const rl = readline.createInterface({
-    input: fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 256 * 1024 }),
-    crlfDelay: Infinity,
-  });
-  let idx = 0;
-  for await (const line of rl) {
-    onLine(line, idx++);
-  }
 }
 
 export async function collectClaude({
@@ -136,7 +83,8 @@ export async function collectClaude({
         try {
           stat = fs.statSync(filePath);
           if (stat.mtime.getFullYear() < year) continue;
-        } catch {
+        } catch (err) {
+          noteDenied(filePath, err);
           continue;
         }
 
@@ -193,6 +141,7 @@ export async function collectClaude({
         const seenMsgIds = new Set();
         const promptSamples = [];
         const dailyTokensByDate = {};
+        const activeDates = new Set();
 
         const processLine = (line, i) => {
           if (!line || line[0] !== '{') return;
@@ -208,6 +157,7 @@ export async function collectClaude({
             const b = bucketer.bucket(extractFastField(line, 'timestamp'));
             if (b && b.year === year) {
               hasInYearEvent = true;
+              activeDates.add(b.date);
               if (!earliestBucket || b.ms < earliestBucket.ms) earliestBucket = b;
               if (isUser && !line.includes('"isSidechain":true') && !line.includes('"type":"tool_result"')) {
                 turns += 1;
@@ -260,6 +210,7 @@ export async function collectClaude({
           if (!b || b.year !== year) return;
 
           hasInYearEvent = true;
+          activeDates.add(b.date);
           if (!earliestBucket || b.ms < earliestBucket.ms) earliestBucket = b;
 
           if (rec.type === 'user' && !rec.isSidechain && rec.message && isHumanUserMessage(rec.message.content)) {
@@ -299,7 +250,8 @@ export async function collectClaude({
 
         try {
           await forEachLine(filePath, stat.size, processLine);
-        } catch {
+        } catch (err) {
+          noteDenied(filePath, err);
           continue;
         }
 
@@ -334,6 +286,7 @@ export async function collectClaude({
           linesAdded,
           linesRemoved,
           promptSamples,
+          activeDates: Array.from(activeDates),
           ...(hasTokenData ? { dailyTokensByDate } : {}),
         });
       }

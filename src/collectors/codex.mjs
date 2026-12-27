@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
+import { safeReaddir, pathExists, readHeadUtf8, forEachLine, extractFastField, noteDenied } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'codex',
@@ -11,17 +12,11 @@ export const AGENT_META = {
 
 function walkJsonlShallow(rootDir, maxDepth = 4) {
   const results = [];
-  if (!fs.existsSync(rootDir)) return results;
+  if (!pathExists(rootDir)) return results;
 
   function visit(dir, depth) {
     if (depth > maxDepth) return;
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const ent of entries) {
+    for (const ent of safeReaddir(dir)) {
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         visit(full, depth + 1);
@@ -39,7 +34,7 @@ function discoverCodexRoots(homeDir) {
   const seen = new Set();
   const add = (p) => {
     const resolved = path.resolve(p);
-    if (!seen.has(resolved) && fs.existsSync(resolved)) {
+    if (!seen.has(resolved) && pathExists(resolved)) {
       seen.add(resolved);
       roots.push(resolved);
     }
@@ -49,13 +44,7 @@ function discoverCodexRoots(homeDir) {
     add(process.env.CODEX_HOME);
   }
 
-  let entries;
-  try {
-    entries = fs.readdirSync(homeDir, { withFileTypes: true });
-  } catch {
-    return roots;
-  }
-  for (const e of entries) {
+  for (const e of safeReaddir(homeDir)) {
     if (
       e.isDirectory() &&
       (e.name === '.codex' || e.name.startsWith('.codex-')) &&
@@ -67,42 +56,53 @@ function discoverCodexRoots(homeDir) {
   return roots;
 }
 
-const MAX_ROLLOUT_BYTES = 64 * 1024 * 1024;
-
-function extractDailyTokensFromCodexRollout(filePath, year, bucketer) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  let raw;
-  try {
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size === 0 || st.size > MAX_ROLLOUT_BYTES) return null;
-    raw = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
+async function extractDailyTokensFromCodexRollout(filePath, year, bucketer) {
+  if (!filePath || !pathExists(filePath)) return null;
 
   const daily = {};
   let prevTotal = 0;
   let foundAny = false;
-  for (const line of raw.split('\n')) {
-    if (!line || line[0] !== '{' || !line.includes('"token_count"')) continue;
+  const onLine = (line) => {
+    if (!line || line[0] !== '{' || !line.includes('"token_count"')) return;
     let rec;
     try {
       rec = JSON.parse(line);
     } catch {
-      continue;
+      return;
     }
-    if (rec.type !== 'event_msg' || rec.payload?.type !== 'token_count') continue;
+    if (rec.type !== 'event_msg' || rec.payload?.type !== 'token_count') return;
     const tot = rec.payload?.info?.total_token_usage?.total_tokens;
-    if (typeof tot !== 'number' || !Number.isFinite(tot) || tot < 0) continue;
+    if (typeof tot !== 'number' || !Number.isFinite(tot) || tot < 0) return;
     const delta = tot >= prevTotal ? tot - prevTotal : tot;
     prevTotal = tot;
-    if (delta <= 0) continue;
+    if (delta <= 0) return;
     const b = bucketer.bucket(rec.timestamp ?? rec.payload?.timestamp);
-    if (!b || b.year !== year) continue;
+    if (!b || b.year !== year) return;
     daily[b.date] = (daily[b.date] || 0) + delta;
     foundAny = true;
+  };
+  try {
+    await forEachLine(filePath, fs.statSync(filePath).size, onLine);
+  } catch (err) {
+    noteDenied(filePath, err);
+    return null;
   }
   return foundAny ? daily : null;
+}
+
+const ROLLOUT_ID_RE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const META_HEAD_BYTES = 256 * 1024;
+
+/** Scan only needs to know which project a rollout belongs to: that is its first line. */
+function readRolloutMeta(filePath) {
+  const [first] = readHeadUtf8(filePath, META_HEAD_BYTES).split('\n', 1);
+  try {
+    const rec = JSON.parse(first);
+    const meta = (rec.type === 'session_meta' && rec.payload) || {};
+    return { id: meta.id, cwd: meta.cwd, timestamp: rec.timestamp ?? meta.timestamp };
+  } catch { // longer than the head: the fields we need come before the long instructions
+    return { id: extractFastField(first, 'id'), cwd: extractFastField(first, 'cwd'), timestamp: extractFastField(first, 'timestamp') };
+  }
 }
 
 export async function collectCodex({ homeDir, year, bucketer, includePrompts = false, inventoryOnly = false }) {
@@ -110,16 +110,17 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
   if (!codexRoots.length) return { sessions: [], extraMetrics: {} };
 
   const sessionMap = new Map();
+  const indexedRollouts = new Set(); // files whose thread is already known from SQLite
 
   for (const codexRoot of codexRoots) {
     // 1. Modern Codex SQLite store (state_5.sqlite + thread_history_1.sqlite)
     const stateDbCandidates = ['state_5.sqlite', 'state_4.sqlite', 'state.sqlite']
       .map((f) => path.join(codexRoot, f))
-      .filter((p) => fs.existsSync(p));
+      .filter((p) => pathExists(p));
 
     const turnCountsByThread = new Map();
     const historyDb = path.join(codexRoot, 'thread_history_1.sqlite');
-    if (fs.existsSync(historyDb)) {
+    if (pathExists(historyDb)) {
       const tables = await listSqliteTables(historyDb);
       if (tables.has('thread_turns')) {
         const turnRows = await querySqliteReadOnly(
@@ -147,7 +148,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
         cols.has('tokens_used') ? 'tokens_used' : 'NULL AS tokens_used',
         cols.has('model') ? 'model' : "'' AS model",
         cols.has('git_origin_url') ? 'git_origin_url' : "'' AS git_origin_url",
-        cols.has('first_user_message') ? 'first_user_message' : "'' AS first_user_message",
+        includePrompts && cols.has('first_user_message') ? 'first_user_message' : "'' AS first_user_message",
       ];
       const rows = await querySqliteReadOnly(stateDb, `SELECT ${selectCols.join(', ')} FROM threads`);
       for (const r of rows) {
@@ -155,6 +156,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
         if (!b || b.year !== year) continue;
         const tid = String(r.id);
         if (sessionMap.has(tid)) continue;
+        if (r.rollout_path) indexedRollouts.add(path.resolve(String(r.rollout_path)));
 
         const promptSamples = [];
         if (includePrompts && typeof r.first_user_message === 'string') {
@@ -169,7 +171,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
           if (!ub || ub.date === b.date) {
             dailyTokensByDate = { [b.date]: tokensUsed };
           } else {
-            const split = extractDailyTokensFromCodexRollout(r.rollout_path, year, bucketer);
+            const split = await extractDailyTokensFromCodexRollout(r.rollout_path, year, bucketer);
             dailyTokensByDate = split || {};
           }
         }
@@ -203,16 +205,48 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
     for (const sub of ['sessions', 'archived_sessions']) {
       const jsonlFiles = walkJsonlShallow(path.join(codexRoot, sub), 4);
       for (const fp of jsonlFiles) {
-        let raw;
+        let sid = path.basename(fp, '.jsonl');
+        if (indexedRollouts.has(path.resolve(fp)) || sessionMap.has(ROLLOUT_ID_RE.exec(sid)?.[0])) continue;
+
+        let st;
         try {
-          const st = fs.statSync(fp);
+          st = fs.statSync(fp);
           if (st.mtime.getFullYear() < year) continue;
-          raw = fs.readFileSync(fp, 'utf8');
-        } catch {
+        } catch (err) {
+          noteDenied(fp, err);
           continue;
         }
 
-        let sid = path.basename(fp, '.jsonl');
+        if (inventoryOnly) {
+          const meta = readRolloutMeta(fp);
+          if (meta.id) sid = String(meta.id);
+          let b = bucketer.bucket(meta.timestamp || st.mtimeMs);
+          // Begun in an earlier year but still written to: collect will count it, so list its project
+          if (b && b.year < year) b = bucketer.bucket(st.mtimeMs);
+          if (!b || b.year !== year || sessionMap.has(sid)) continue;
+          sessionMap.set(sid, {
+            agentId: AGENT_META.id,
+            agentName: AGENT_META.name,
+            sessionId: `codex:${sid}`,
+            cwd: String(meta.cwd || ''),
+            gitRemote: '',
+            model: '',
+            startedAtMs: b.ms,
+            date: b.date,
+            hour: b.hour,
+            turns: 1,
+            inputTokens: null,
+            outputTokens: null,
+            cacheReadTokens: null,
+            totalTokens: null,
+            costUsd: null,
+            linesAdded: null,
+            linesRemoved: null,
+            promptSamples: [],
+          });
+          continue;
+        }
+
         let cwd = '';
         let model = '';
         let earliest = null;
@@ -220,15 +254,16 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
         let totalTokens = null;
         let prevTotal = 0;
         const dailyTokensByDate = {};
+        const activeDates = new Set();
         const promptSamples = [];
 
-        for (const line of raw.split('\n')) {
-          if (!line || line[0] !== '{') continue;
+        const onLine = (line) => {
+          if (!line || line[0] !== '{') return;
           let rec;
           try {
             rec = JSON.parse(line);
           } catch {
-            continue;
+            return;
           }
           if (rec.type === 'session_meta' && rec.payload) {
             if (rec.payload.id) sid = String(rec.payload.id);
@@ -238,6 +273,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
           const b = bucketer.bucket(rec.timestamp ?? rec.payload?.timestamp);
           if (b && b.year === year) {
             if (!earliest || b.ms < earliest.ms) earliest = b;
+            if (rec.type !== 'session_meta') activeDates.add(b.date);
           }
           if (rec.type === 'event_msg' && rec.payload?.type === 'token_count') {
             const info = rec.payload.info?.total_token_usage;
@@ -258,6 +294,12 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
               if (txt && txt.length <= 200) promptSamples.push(txt);
             }
           }
+        };
+        try {
+          await forEachLine(fp, st.size, onLine);
+        } catch (err) {
+          noteDenied(fp, err);
+          continue;
         }
 
         if (!earliest || sessionMap.has(sid)) continue;
@@ -280,6 +322,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
           linesAdded: null,
           linesRemoved: null,
           promptSamples,
+          activeDates: Array.from(activeDates),
           ...(Object.keys(dailyTokensByDate).length ? { dailyTokensByDate } : {}),
         });
       }

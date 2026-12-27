@@ -1,99 +1,122 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { pathExists } from '../logfiles.mjs';
 
 const AI_TRAILER_RE = /co-authored-by:[^\n]*(claude|anthropic|codex|openai|antigravity|gemini|copilot|cursor|windsurf|aider|opencode)/i;
 
-function runGit(args, cwd, timeout = 4000) {
+const NO_STATS = {
+  gitReposCount: null,
+  gitCommits: null,
+  gitLinesAdded: null,
+  gitLinesRemoved: null,
+  gitAiCoAuthoredCommits: null,
+  gitAiCommitRatioPct: null,
+};
+
+/** Too slow, or more output than we accept: the numbers would be incomplete. */
+const isCutShort = (err) => err?.code === 'ETIMEDOUT' || err?.code === 'ENOBUFS';
+
+/** Returns null when git says no (not a repository, no commits yet); being cut short is thrown. */
+function runGit(args, cwd, timeout) {
   try {
     return execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout,
     });
-  } catch {
+  } catch (err) {
+    if (isCutShort(err)) throw err;
     return null;
   }
 }
 
 function getDefaultGitAuthor(cwd) {
-  const email = runGit(['config', '--get', 'user.email'], cwd, 2500)?.trim();
+  const email = runGit(['config', '--get', 'user.email'], cwd, 6000)?.trim();
   if (email) return email;
-  const name = runGit(['config', '--get', 'user.name'], cwd, 2500)?.trim();
-  return name || '';
+  return runGit(['config', '--get', 'user.name'], cwd, 6000)?.trim() || '';
+}
+
+function realPath(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+/** All worktrees of a repository share one common directory, which is what identifies it here. */
+function inspectWorkspace(rawPath) {
+  if (!rawPath || rawPath.includes('://') || !pathExists(rawPath) || !fs.statSync(rawPath).isDirectory()) return null;
+  const out = runGit(['rev-parse', '--show-toplevel', '--git-common-dir', 'HEAD'], rawPath, 6000);
+  const [top, common, head] = (out || '').trim().split(/\r?\n/);
+  if (!head) return null;
+  return { top: realPath(top), repo: realPath(path.resolve(rawPath, common)), head };
 }
 
 /**
  * Collect read-only Git commit & line stats strictly for non-excluded local workspaces.
- * Deduplicates by git top-level repo root and caps scan budget so it finishes quickly.
+ * Worktrees and extra clones are common with coding agents; every commit is counted once.
  */
-export function collectGitStats({ workspacePaths = [], year, maxRepos = 25 }) {
-  const seenRoots = new Set();
-  const repoRoots = [];
-
-  for (const rawPath of workspacePaths) {
-    if (!rawPath || rawPath.includes('://') || !fs.existsSync(rawPath)) continue;
-    let stat;
+export function collectGitStats({ workspacePaths = [], excludedPaths = [], year, maxRepos = 25 }) {
+  let cutShort = 0;
+  let overLimit = 0;
+  const unlessCutShort = (fn) => {
     try {
-      stat = fs.statSync(rawPath);
-    } catch {
-      continue;
+      return fn();
+    } catch (err) {
+      if (!isCutShort(err)) throw err;
+      cutShort += 1;
+      return null;
     }
-    if (!stat.isDirectory()) continue;
+  };
 
-    const top = runGit(['rev-parse', '--show-toplevel'], rawPath, 4000)?.trim();
-    if (!top || seenRoots.has(top)) continue;
-    seenRoots.add(top);
-    repoRoots.push(top);
-    if (repoRoots.length >= maxRepos) break;
+  // An excluded repository stays out even when a public worktree of it was used as well
+  const hiddenRepos = new Set();
+  for (const rawPath of excludedPaths) {
+    const found = unlessCutShort(() => inspectWorkspace(rawPath));
+    if (found && found.top === realPath(rawPath)) hiddenRepos.add(found.repo);
   }
 
-  if (!repoRoots.length) {
-    return {
-      gitReposCount: null,
-      gitCommits: null,
-      gitLinesAdded: null,
-      gitLinesRemoved: null,
-      gitAiCoAuthoredCommits: null,
-      gitAiCommitRatioPct: null,
-    };
+  const repos = new Map(); // common git dir -> { cwd, heads }
+  for (const rawPath of workspacePaths) {
+    const found = unlessCutShort(() => inspectWorkspace(rawPath));
+    if (!found || hiddenRepos.has(found.repo)) continue;
+    const known = repos.get(found.repo);
+    if (known) known.heads.add(found.head);
+    else if (repos.size < maxRepos) repos.set(found.repo, { cwd: found.top, heads: new Set([found.head]) });
+    else overLimit += 1;
   }
 
-  const since = `${year}-01-01T00:00:00`;
-  const until = `${year}-12-31T23:59:59`;
-
+  const seenCommits = new Set();
   let reposWithCommits = 0;
-  let totalCommits = 0;
   let totalAdded = 0;
   let totalRemoved = 0;
   let aiCommits = 0;
 
-  for (const repo of repoRoots) {
-    const author = getDefaultGitAuthor(repo);
-    const args = [
-      'log',
-      `--since=${since}`,
-      `--until=${until}`,
-      '--no-merges',
-      '--numstat',
-      '--format=COMMIT_SEP%x00%B%x00',
-    ];
-    if (author) args.push(`--author=${author}`);
+  for (const { cwd, heads } of repos.values()) {
+    const out = unlessCutShort(() => {
+      const author = getDefaultGitAuthor(cwd);
+      return runGit([
+        'log',
+        `--since=${year}-01-01T00:00:00`,
+        `--until=${year}-12-31T23:59:59`,
+        '--no-merges',
+        '--numstat',
+        '--format=COMMIT_SEP%x00%H%x00%B%x00',
+        ...(author ? [`--author=${author}`] : []),
+        ...heads,
+        '--',
+      ], cwd, 15000);
+    });
 
-    const out = runGit(args, repo, 5000);
-    if (!out || !out.includes('COMMIT_SEP')) continue;
-
-    const blocks = out.split('COMMIT_SEP\x00').slice(1);
-    if (!blocks.length) continue;
-
-    reposWithCommits += 1;
-    for (const block of blocks) {
-      const sepIdx = block.indexOf('\x00');
-      const body = sepIdx >= 0 ? block.slice(0, sepIdx) : '';
-      const statPart = sepIdx >= 0 ? block.slice(sepIdx + 1) : '';
-
-      totalCommits += 1;
+    const before = seenCommits.size;
+    for (const block of (out || '').split('COMMIT_SEP\x00').slice(1)) {
+      const [hash, body = '', statPart = ''] = block.split('\x00');
+      if (seenCommits.has(hash)) continue;
+      seenCommits.add(hash);
       if (AI_TRAILER_RE.test(body)) aiCommits += 1;
 
       for (const line of statPart.split('\n')) {
@@ -107,19 +130,15 @@ export function collectGitStats({ workspacePaths = [], year, maxRepos = 25 }) {
         if (Number.isFinite(d) && d <= 50000) totalRemoved += d;
       }
     }
+    if (seenCommits.size > before) reposWithCommits += 1;
   }
 
-  if (totalCommits === 0) {
-    return {
-      gitReposCount: null,
-      gitCommits: null,
-      gitLinesAdded: null,
-      gitLinesRemoved: null,
-      gitAiCoAuthoredCommits: null,
-      gitAiCommitRatioPct: null,
-    };
-  }
+  const warnings = [];
+  if (cutShort) warnings.push(`Git: ${cutShort} project(s) took too long or were too large to read. Commit and line totals are incomplete.`);
+  if (overLimit) warnings.push(`Git: only the ${maxRepos} most used repositories were counted; ${overLimit} more project(s) were left out.`);
 
+  const totalCommits = seenCommits.size;
+  if (totalCommits === 0) return { ...NO_STATS, warnings };
   return {
     gitReposCount: reposWithCommits,
     gitCommits: totalCommits,
@@ -127,5 +146,6 @@ export function collectGitStats({ workspacePaths = [], year, maxRepos = 25 }) {
     gitLinesRemoved: totalRemoved,
     gitAiCoAuthoredCommits: aiCommits,
     gitAiCommitRatioPct: Math.round((aiCommits / totalCommits) * 100),
+    warnings,
   };
 }

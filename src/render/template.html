@@ -1118,7 +1118,7 @@
       return (ch) => map[ch] || [];
     })();
     /** The year in figures, really encoded: one column per character. */
-    const CODE_TEXT = `AGENT WRAPPED ${YEAR}/${ALL.active} DAYS/${SESSIONS} SESSIONS`;
+    const CODE_TEXT = `AGENT REPORT ${YEAR}/${ALL.active} DAYS/${SESSIONS} SESSIONS`;
     function codeCells({ x, y, w, h }) {
       const chars = Array.from(CODE_TEXT);
       const at = gridOf({ x, y, w, h }, chars.length, 12, { kw: .5, kh: .72, maxH: 15 });

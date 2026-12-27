@@ -1,6 +1,18 @@
 # agent-report-2026 — 2026 年度 AI 编程报告
 
+[![npm version](https://img.shields.io/npm/v/@rongyi7/agent-report-2026.svg)](https://www.npmjs.com/package/@rongyi7/agent-report-2026)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node >= 18.18](https://img.shields.io/badge/node-%3E%3D18.18-brightgreen.svg)](package.json)
+
 面向中国与全球开发者的多端 Coding Agent 年度报告开源工具。零外部 npm 依赖、全程本地只读扫描、生成前硬脱敏、生成后单文件离线 HTML 交付，并支持高清全景长图与精选战绩卡片双形态 PNG 导出。
+
+## 效果预览
+
+| 日间纸卡（逐张读 + 读数尺） | 关灯夜览（拉绳点亮多端色光） |
+| :---: | :---: |
+| ![日间打孔卡](docs/screenshots/deck-day.jpg) | ![夜间多端灯色](docs/screenshots/deck-night.jpg) |
+| **尾卡与双形态高清海报导出** | **摊开全景（全年热力图 + 分端筛选）** |
+| ![双海报导出](docs/screenshots/finale-posters.jpg) | ![摊开全景视图](docs/screenshots/spread-night.jpg) |
 
 ## 核心特性
 

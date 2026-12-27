@@ -689,6 +689,9 @@
     // ENVIRONMENT & SMALL HELPERS
     // =====================================================
     const YEAR = Number(FACTS.year);
+    const REPO = 'github.com/rongyishuaige7/agent-report-2026';
+    /** https:// + REPO as a QR code: 29 rows of 29 dots, eight hex digits a row. */
+    const REPO_CODE = '1fda177f104215411756e55d175bea5d175bf65d104a43411fd5557f000a4e001e515c9d0c895f71034219a60b00a4d11858890c193eee470349cb47021c53f215e0971a04bef82e1765b57403b3587408515dfc001e111f1fca1f5a1046e51a1740e9f517553ab917558125105e21aa1fdca7c2';
     const SUM = FACTS.summary || {};
     const PRIVACY = FACTS.privacySummary || {};
     const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2677,23 +2680,53 @@
         }));
       }
 
-      function footer(c, x, right, y, night, caption) {
+      const DOT = 4;               // whole pixels in the saved picture, so the code stays sharp
+      const STICKER = 35 * DOT;    // 29 dots and a clear margin of three all round
+      /** The address as a code to scan. It keeps its light paper at night: cameras need the contrast. */
+      function drawCode(c, x, y, night) {
+        c.save();
+        c.fillStyle = night ? '#d3ccbe' : '#fdfdfd';
+        c.shadowColor = `rgba(${INK_RGB},.3)`;
+        c.shadowBlur = 6 * c.getTransform().a;
+        c.shadowOffsetY = 2 * c.getTransform().a;
+        c.beginPath();
+        c.roundRect(x, y, STICKER, STICKER, 4);
+        c.fill();
+        c.restore();
+        c.fillStyle = '#14213a';
+        c.beginPath();
+        REPO_CODE.match(/.{8}/g).forEach((row, r) => {
+          for (let i = 0; i < 29; i++) {
+            if ((parseInt(row, 16) >> (28 - i)) & 1) c.rect(x + (3 + i) * DOT, y + (3 + r) * DOT, DOT, DOT);
+          }
+        });
+        c.fill();
+      }
+
+      /** Bottom of a poster: what the holes mean, where to get one, and the same address to scan. */
+      function footer(c, x, right, bottom, night, caption) {
+        drawCode(c, right - STICKER, bottom - STICKER, night);
+        const room = right - STICKER - 28 - x;
+        const y = bottom - 3 * DOT; // on the last row of dots
         c.fillStyle = inkOf(night);
-        let cursor = x;
+        type(c, REPO, x, y, { size: 22, font: DIN, alpha: .9, max: room });
         if (night && CLIENTS.length > 1) {
           const leads = new Set(DAYS.map((d) => d.lead));
-          for (const a of CLIENTS.filter((k) => leads.has(k.id)).slice(0, 5)) {
+          const shown = CLIENTS.filter((k) => leads.has(k.id)).slice(0, 5);
+          c.font = `500 20px ${ZH}`;
+          const k = Math.min(1, room / (shown.reduce((sum, a) => sum + 64 + c.measureText(a.name).width, 0) - 26));
+          let cursor = x;
+          for (const a of shown) {
             c.fillStyle = a.glow;
             c.beginPath();
-            c.roundRect(cursor, y - 13, 28, 11, 2);
+            c.roundRect(cursor, y - 44 - 13 * k, 28 * k, 11 * k, 2);
             c.fill();
             c.fillStyle = inkOf(night);
-            cursor += 38 + type(c, a.name, cursor + 38, y, { size: 20, weight: 500 }) + 26;
+            cursor += 64 * k + type(c, a.name, cursor + 38 * k, y - 44, { size: 20 * k, weight: 500 });
           }
         } else {
-          type(c, caption, x, y, { size: 21, weight: 500, alpha: .85 });
+          type(c, caption, x, y - 44, { size: 21, weight: 500, alpha: .85 });
         }
-        type(c, 'agent-report-2026', right, y, { size: 20, font: DIN, align: 'right', alpha: .85 });
       }
 
       function subMetricsLine() {
@@ -2726,13 +2759,13 @@
         // Compact 12x31 horizontal year punch matrix when lower section exists; full vertical when bare
         const calField = hasLower
           ? { x: 108, y: 444, w: RIGHT - 108 + 7, h: 282 }
-          : { x: 54, y: 498, w: 12 * 72, h: 31 * 24.4 };
+          : { x: 54, y: 498, w: 12 * 72, h: 31 * 20.2 };
         const calCells = hasLower
           ? (() => {
               const at = gridOf(calField, 31, 12, { kw: .48, kh: .6, maxH: 15 });
               return yearCells((d) => at(d.day - 1, d.month), 10);
             })()
-          : yearCells((d) => ({ x: 54 + d.month * 72 + 11, y: 498 + (d.day - 1) * 24.4 + 6, w: 46, h: 12.6 }), 13);
+          : yearCells((d) => ({ x: 54 + d.month * 72 + 11, y: 498 + (d.day - 1) * 20.2 + 5, w: 46, h: 11 }), 11);
 
         // Lower section mini-run punch cells (real holes in the same card!)
         const lowerCells = [];
@@ -2848,12 +2881,12 @@
 
               if (PHRASES.length) {
                 const pStrip = PHRASES.slice(0, 3).map((p) => `「${sealedPlain(p.text)}」×${num(p.count)}`).join('   ');
-                type(c, `高频口头禅   ${pStrip}`, 56, 1228, { size: 19, weight: 500, alpha: .86, max: RIGHT - 56 });
+                type(c, `高频口头禅   ${pStrip}`, 56, 1190, { size: 19, weight: 500, alpha: .86, max: RIGHT - STICKER - 28 - 56 });
               }
             } else {
               for (let m = 0; m < 12; m++) type(c, String(m + 1), 54 + m * 72 + 34, 484, { size: 21, font: DIN, align: 'center' });
             }
-            footer(c, 56, RIGHT, 1286, night, '一个孔，是开工的一天');
+            footer(c, 56, RIGHT, 1290, night, '一个孔，是开工的一天');
           },
         });
       }
@@ -2981,7 +3014,7 @@
         const order = ['hours', 'phrases', 'clients', 'projects'].filter((k) => minis.includes(k));
         const rows = order.length > 2 ? [order.slice(0, 2), order.slice(2)] : order.length ? [order] : [];
         const miniH = 412;
-        const bottom = PH - 100;
+        const bottom = PH - 44 - STICKER - 28;
         const yearH = bottom - M - rows.length * (miniH + GAP);
 
         const f = { x: 104, y: 432, w: 836, h: yearH - 432 - 34 };

@@ -53,7 +53,7 @@ export function loadPage(facts, insights, { width = 1280, height = 800, getCompu
   };
   const window = { addEventListener: noop, devicePixelRatio: 1 };
   const page = vm.runInNewContext(
-    `${setup}\n;({ CARDS, SHAPES, KINDS, Deck, Posters, fitText, readSeconds, rowAt, setPhrase, startOf, stepRuler, setShareSafe, freeText, state })`,
+    `${setup}\n;({ REPO, REPO_CODE, CARDS, SHAPES, KINDS, Deck, Posters, fitText, readSeconds, rowAt, setPhrase, startOf, stepRuler, setShareSafe, freeText, state })`,
     {
       document, window, navigator: {}, performance, localStorage: anything(), DOMMatrix: function DOMMatrix() {},
       matchMedia: () => ({ matches: false, addEventListener: noop }),

@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+.agent-wrapped/
+.agent-report-2026/
+agent-wrapped-*.html
+agent-report-*.html
+*.tgz
+*.log

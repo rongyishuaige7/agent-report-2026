@@ -1,0 +1,47 @@
+{
+  "name": "agent-report-2026",
+  "version": "0.1.0",
+  "description": "2026 AI Coding Agent Annual Report — Local-first, privacy-hardened year in review for Claude Code, Codex, Antigravity, DSH, OpenCode, Orca, and Cursor.",
+  "type": "module",
+  "author": "Rongyi",
+  "license": "MIT",
+  "homepage": "https://github.com/rongyishuaige7/agent-report-2026#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rongyishuaige7/agent-report-2026.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rongyishuaige7/agent-report-2026/issues"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "bin": {
+    "agent-report-2026": "./bin/cli.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "prompt/",
+    "skills/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node bin/cli.mjs demo"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "cursor",
+    "opencode",
+    "dsh",
+    "orca",
+    "annual-report",
+    "2026",
+    "wrapped",
+    "year-in-review",
+    "coding-agent"
+  ]
+}

@@ -1,0 +1,73 @@
+---
+name: agent-report-2026
+description: Generate a local-first, privacy-hardened 2026 year-in-review web report across Claude Code, Codex, Antigravity, OpenCode, DSH, Orca, Cursor, and local Git repositories. Use when the user asks for an AI coding annual report, wrapped summary, or multi-agent yearly stats.
+---
+
+# agent-report-2026 Workflow (3-Step Fast Path)
+
+Follow this 3-step workflow to minimize tool calls and token usage while guaranteeing local hard-redaction before any narrative generation.
+
+## Guardrails
+
+- Never read `.env`, `auth.json`, API keys, cookies, or credential stores.
+- Never upload local logs or facts to any external endpoint.
+- Never fabricate missing metrics; keep unavailable fields `null`.
+- Default outputs go to `~/agent-report-2026-output/` so the user's active Git repository stays clean.
+- Resolve CLI in order: `node ./bin/cli.mjs` (if in the package repo) -> `npx -y agent-report-2026@latest` once (fallback `--registry=https://registry.npmmirror.com` on registry timeout) -> `npx --offline agent-report-2026` for remaining steps.
+- If a sandbox denies reading local client directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.dsh`, `~/.local/share/opencode`, or Orca), stop immediately and report the blocked path. Always surface any `warnings` field returned by `scan` or `collect`.
+
+## Step 1: Metadata Scan (Zero File Reads)
+
+```sh
+<CLI> scan --year 2026 --tz Asia/Shanghai
+```
+
+Stdout already returns `clients`, `dateRange`, and `topProjects` (Top 12). Do not read `inventory.json`.
+Present a concise summary of clients and numbered projects (`p1`..`p12`, with sensitivity flags and suggested codenames), then pause for one confirmation message:
+- Quick options: `all public`, `auto-safe` (auto-alias all sensitive-flagged workspaces)
+- Or specify: projects to exclude / alias / mask, global redact keywords, poster style (`panorama` or `card`), and whether to hide cost.
+Do not ask follow-up questions for omitted preferences.
+
+## Step 2: Hard-Redacted Collect via CLI Flags (Allow >= 90s Timeout)
+
+Translate the user's reply directly into CLI flags (no `privacy.json` needed for common cases):
+
+```sh
+<CLI> collect --year 2026 --tz Asia/Shanghai \
+  --exclude p5 \
+  --alias "p1=Project Obsidian,p2" \
+  --mask p3 \
+  --redact ExampleCorp \
+  --poster panorama
+```
+
+Supported shortcut flags:
+- `--auto-safe` (auto-alias all sensitive-flagged workspaces)
+- `--exclude id1,id2` (skip from rankings, prompt samples, and local Git stats)
+- `--alias id1=Name,id2` (custom codename or auto codename)
+- `--mask id3` (replace with `████████`)
+- `--redact word1,word2` (global keyword replacement)
+- `--hide-cost`, `--drop-excluded-totals`, `--share-safe`, `--poster panorama|card`, `--no-git`
+
+If using `--config <privacy.json>` instead, strict schema validation enforces only these top-level keys: `projects`, `redactKeywords`, `hideCost`, `keepExcludedTotals`, `defaultShareSafe`, `autoSafe`, `language`, `preferredPoster`.
+
+Stdout directly returns a compact ~2 KB sanitized `brief` (without the 365-day heatmap). Do not read `facts.json`.
+
+## Step 3: Pipe Insights & Render Self-Contained HTML
+
+Compose insights JSON from `brief` (`personaTitle`, `verdict`, `promptStyleHeadline`, `promptStyleNote`, `moments`, `nextYearTip`) without reintroducing excluded/masked names or fabricating missing numbers (use `heaviestTokenDay` for single-day peak tokens and `busiestDay` for single-day peak session count without conflating them), then pipe directly via stdin:
+
+```sh
+<CLI> render --insights-stdin <<'EOF'
+{
+  "personaTitle": "...",
+  "verdict": "...",
+  "promptStyleHeadline": "...",
+  "promptStyleNote": "...",
+  "moments": [{ "date": "...", "title": "...", "desc": "..." }],
+  "nextYearTip": "..."
+}
+EOF
+```
+
+The renderer auto-increments `-v2`, `-v3` if the target file exists. On Windows PowerShell/CMD where POSIX heredoc (`<<'EOF'`) is unavailable, write the JSON to `~/agent-report-2026-output/insights.json` and run `<CLI> render --insights ~/agent-report-2026-output/insights.json`. Return the output `out` absolute path and `openCommand`, and remind the user that in-page seal tapes only mask the screen and exported PNGs (sharing the raw HTML file requires hard-redaction at `collect` time via `--exclude`, `--alias`, or `--mask`).

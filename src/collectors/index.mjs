@@ -1,0 +1,576 @@
+import os from 'node:os';
+import { createTimeBucketer, computeLongestStreak, buildYearCalendarDates } from '../time.mjs';
+import {
+  normalizeProjectPath,
+  shortenHomePath,
+  deriveProjectName,
+  detectSensitivity,
+  assignCodename,
+  createRedactor,
+} from '../privacy.mjs';
+import { collectClaude, AGENT_META as CLAUDE_META } from './claude.mjs';
+import { collectCodex, AGENT_META as CODEX_META } from './codex.mjs';
+import { collectAntigravity, AGENT_META as AGY_META } from './antigravity.mjs';
+import { collectCursor, AGENT_META as CURSOR_META } from './cursor.mjs';
+import { collectOpenCode, AGENT_META as OPENCODE_META } from './opencode.mjs';
+import { collectDsh, AGENT_META as DSH_META } from './dsh.mjs';
+import { collectOrca, AGENT_META as ORCA_META } from './orca.mjs';
+import { collectGitStats } from './git.mjs';
+import { resetSqliteWarnings, getSqliteWarnings } from '../sqlite.mjs';
+
+// Orca runs LAST so it can deterministically deduplicate native-provider handles
+const COLLECTORS = [
+  { meta: CLAUDE_META, fn: collectClaude },
+  { meta: AGY_META, fn: collectAntigravity },
+  { meta: CODEX_META, fn: collectCodex },
+  { meta: CURSOR_META, fn: collectCursor },
+  { meta: OPENCODE_META, fn: collectOpenCode },
+  { meta: DSH_META, fn: collectDsh },
+  { meta: ORCA_META, fn: collectOrca },
+];
+
+const AGENT_META_BY_ID = Object.fromEntries(COLLECTORS.map((c) => [c.meta.id, c.meta]));
+
+async function gatherRaw({ homeDir, year, timeZone, includePrompts, inventoryOnly = false }) {
+  resetSqliteWarnings();
+  const bucketer = createTimeBucketer(timeZone);
+  const allSessions = [];
+  const mergedExtras = {};
+  const warnings = [];
+  const seenExternalIds = new Set();
+
+  for (const { fn } of COLLECTORS) {
+    try {
+      const { sessions, extraMetrics, warnings: colWarnings } = await fn({
+        homeDir,
+        year,
+        bucketer,
+        includePrompts,
+        inventoryOnly,
+        seenExternalIds,
+      });
+      for (const s of sessions) {
+        allSessions.push(s);
+        if (typeof s.rawSessionId === 'string' && s.rawSessionId) {
+          seenExternalIds.add(s.rawSessionId);
+        }
+        if (typeof s.sessionId === 'string' && s.sessionId.includes(':')) {
+          const suffix = s.sessionId.slice(s.sessionId.indexOf(':') + 1);
+          if (suffix) seenExternalIds.add(suffix);
+        }
+      }
+      if (extraMetrics) Object.assign(mergedExtras, extraMetrics);
+      if (Array.isArray(colWarnings) && colWarnings.length) warnings.push(...colWarnings);
+    } catch {
+      // Never fail the whole scan due to one client's partial/corrupt files
+    }
+  }
+
+  warnings.push(...getSqliteWarnings());
+
+  return {
+    timeZone: bucketer.timeZone,
+    sessions: allSessions,
+    extraMetrics: mergedExtras,
+    warnings: Array.from(new Set(warnings)),
+  };
+}
+
+const NON_PROJECT_SHORT_PATHS = new Set([
+  '~',
+  '~/Desktop',
+  '~/Downloads',
+  '~/Documents',
+  '/tmp',
+  '/var/tmp',
+  '/private/tmp',
+]);
+
+const EPHEMERAL_PATH_PATTERNS = [
+  /antigravity-temp-[a-f0-9]+/i,
+  /dsh-temp-[a-f0-9]+/i,
+  /acp-temp-[a-f0-9]+/i,
+  /\/conversations\/users\//i,
+  /openmausbot[-/]task-workspaces/i,
+  /\/\.openmausbot(\/|$)/i,
+  /\/\.dsh-qqbot(\/|$)/i,
+  /\/\.dsh\/(profiles|qqbot-workspace)(\/|$)/i,
+  /^\/private\/tmp(\/|$)/i,
+];
+
+function normalizeWorkspaceBucket(rawPath, agentId, agentName) {
+  const norm = normalizeProjectPath(rawPath || '');
+  if (!norm) {
+    return { key: `${agentId}://unknown`, path: '', shortPath: `${agentId}://unknown`, name: `${agentName} 工作区`, nonProject: true };
+  }
+  if (norm.includes('://') || EPHEMERAL_PATH_PATTERNS.some((re) => re.test(norm))) {
+    return { key: 'temp://ephemeral-sessions', path: '', shortPath: 'temp://ephemeral-sessions', name: '临时对话沙箱', nonProject: true };
+  }
+  const shortPath = shortenHomePath(norm);
+  if (NON_PROJECT_SHORT_PATHS.has(shortPath)) {
+    return { key: `generic://${shortPath}`, path: '', shortPath, name: `通用目录 (${shortPath})`, nonProject: true };
+  }
+  return {
+    key: norm,
+    path: norm,
+    shortPath,
+    name: deriveProjectName(norm),
+    nonProject: false,
+  };
+}
+
+function groupRawProjects(sessions) {
+  const map = new Map();
+  for (const s of sessions) {
+    const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
+    let entry = map.get(bucket.key);
+    if (!entry) {
+      const sens = bucket.nonProject ? { sensitive: false, reason: '' } : detectSensitivity(bucket.path, s.gitRemote);
+      entry = {
+        key: bucket.key,
+        path: bucket.path,
+        shortPath: bucket.shortPath,
+        name: bucket.name,
+        nonProject: bucket.nonProject,
+        sensitive: sens.sensitive,
+        sensitiveReason: sens.reason,
+        sessions: 0,
+        tokens: 0,
+        hasTokens: false,
+        costUsd: 0,
+        hasCost: false,
+        agentCounts: new Map(),
+      };
+      map.set(bucket.key, entry);
+    }
+    entry.sessions += 1;
+    if (typeof s.totalTokens === 'number') {
+      entry.tokens += s.totalTokens;
+      entry.hasTokens = true;
+    }
+    if (typeof s.costUsd === 'number') {
+      entry.costUsd += s.costUsd;
+      entry.hasCost = true;
+    }
+    entry.agentCounts.set(s.agentName, (entry.agentCounts.get(s.agentName) || 0) + 1);
+  }
+
+  return Array.from(map.values())
+    .sort(
+      (a, b) =>
+        Number(a.nonProject) - Number(b.nonProject) ||
+        b.sessions - a.sessions ||
+        a.name.localeCompare(b.name) ||
+        a.key.localeCompare(b.key)
+    )
+    .map((p, idx) => {
+      let primaryAgent = '';
+      let maxN = 0;
+      for (const [an, n] of p.agentCounts.entries()) {
+        if (n > maxN) {
+          primaryAgent = an;
+          maxN = n;
+        }
+      }
+      return {
+        id: `p${idx + 1}`,
+        path: p.path,
+        shortPath: p.shortPath,
+        name: p.name,
+        nonProject: p.nonProject,
+        sessions: p.sessions,
+        tokens: p.hasTokens ? p.tokens : null,
+        costUsd: p.hasCost ? Number(p.costUsd.toFixed(2)) : null,
+        primaryAgent,
+        sensitive: p.sensitive,
+        sensitiveReason: p.sensitiveReason,
+        suggestedAlias: assignCodename(idx),
+        suggestedAction: p.nonProject ? 'exclude' : (p.sensitive ? 'alias' : 'public'),
+      };
+    });
+}
+
+/**
+ * Phase 1: Metadata-only inventory scan (no prompt content read).
+ * Produces a compact list for the local Agent to present privacy options to the user.
+ */
+export async function scanInventory({
+  homeDir = os.homedir(),
+  year = new Date().getFullYear(),
+  timeZone,
+} = {}) {
+  const { timeZone: tz, sessions, warnings } = await gatherRaw({
+    homeDir,
+    year,
+    timeZone,
+    includePrompts: false,
+    inventoryOnly: true,
+  });
+
+  const clientStats = new Map();
+  let minDate = null;
+  let maxDate = null;
+
+  for (const s of sessions) {
+    if (!minDate || s.date < minDate) minDate = s.date;
+    if (!maxDate || s.date > maxDate) maxDate = s.date;
+    let c = clientStats.get(s.agentId);
+    if (!c) {
+      c = { id: s.agentId, name: s.agentName, sessions: 0, totalTokens: 0, hasTokens: false };
+      clientStats.set(s.agentId, c);
+    }
+    c.sessions += 1;
+    if (typeof s.totalTokens === 'number') {
+      c.totalTokens += s.totalTokens;
+      c.hasTokens = true;
+    }
+  }
+
+  const projects = groupRawProjects(sessions);
+
+  return {
+    schemaVersion: 1,
+    year,
+    timeZone: tz,
+    generatedAt: new Date().toISOString(),
+    dateRange: minDate && maxDate ? { start: minDate, end: maxDate } : null,
+    totalSessions: sessions.length,
+    clients: Array.from(clientStats.values())
+      .sort((a, b) => b.sessions - a.sessions)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        sessions: c.sessions,
+        totalTokens: c.hasTokens ? c.totalTokens : null,
+      })),
+    projects: projects
+      .filter((p) => !p.nonProject)
+      .map((p, idx) => ({
+        id: `p${idx + 1}`,
+        name: p.name,
+        shortPath: p.shortPath,
+        sessions: p.sessions,
+        tokens: p.tokens,
+        primaryAgent: p.primaryAgent,
+        sensitive: p.sensitive,
+        sensitiveReason: p.sensitiveReason,
+        suggestedAlias: assignCodename(idx),
+        suggestedAction: p.suggestedAction,
+      })),
+    nonProjectSessions: projects
+      .filter((p) => p.nonProject)
+      .reduce((acc, p) => acc + p.sessions, 0),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+function extractTopPhrases(promptSamples, redactor) {
+  const freq = new Map();
+  let lenSum = 0;
+  let lenCnt = 0;
+
+  for (const raw of promptSamples) {
+    const clean = redactor.redactText(raw).replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    lenSum += clean.length;
+    lenCnt += 1;
+
+    // Count concise recurring commands (<= 24 chars) as developer catchphrases
+    if (clean.length >= 2 && clean.length <= 24 && !/https?:\/\/|\/Users\/|C:\\/i.test(clean)) {
+      const normalized = clean.replace(/[。！!？?,.，]+$/g, '').trim();
+      if (normalized.length >= 2) {
+        freq.set(normalized, (freq.get(normalized) || 0) + 1);
+      }
+    }
+  }
+
+  const topPhrases = Array.from(freq.entries())
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([text, count]) => ({ text, count }));
+
+  return {
+    avgPromptLength: lenCnt > 0 ? Math.round(lenSum / lenCnt) : null,
+    topPhrases,
+  };
+}
+
+/**
+ * Phase 2: Privacy-hardened collection.
+ * Strips excluded projects and replaces aliases/keywords BEFORE creating facts.json.
+ */
+export async function collectFacts({
+  homeDir = os.homedir(),
+  year = new Date().getFullYear(),
+  timeZone,
+  privacy = {},
+  includeGit = true,
+} = {}) {
+  const redactor = createRedactor(privacy);
+  const { timeZone: tz, sessions, extraMetrics, warnings } = await gatherRaw({
+    homeDir,
+    year,
+    timeZone,
+    includePrompts: true,
+  });
+
+  const rawProjects = groupRawProjects(sessions);
+  const projectLookup = new Map();
+  const sanitizedProjects = [];
+  const allowedGitPaths = [];
+  let excludedProjectCount = 0;
+  let realIdx = 0;
+
+  rawProjects.forEach((proj) => {
+    if (proj.nonProject) {
+      // Ephemeral/generic directories count toward global totals, never pollute workspace rankings or Git scans
+      projectLookup.set(proj.key, { raw: proj, sanitized: { excluded: false, nonProject: true } });
+      return;
+    }
+    const assignedId = `p${realIdx + 1}`;
+    const entryWithId = { ...proj, id: assignedId, suggestedAlias: assignCodename(realIdx) };
+    const san = redactor.sanitizeProject(entryWithId, realIdx);
+    realIdx += 1;
+
+    projectLookup.set(proj.key, { raw: entryWithId, sanitized: san });
+    projectLookup.set(proj.path || proj.shortPath, { raw: entryWithId, sanitized: san });
+    projectLookup.set(proj.name, { raw: entryWithId, sanitized: san });
+    if (san.excluded) {
+      excludedProjectCount += 1;
+    } else {
+      if (proj.path) allowedGitPaths.push(proj.path);
+      sanitizedProjects.push({
+        id: san.id,
+        action: san.action,
+        displayName: san.displayName,
+        displayPath: san.displayPath,
+        isRedacted: san.isRedacted,
+        sensitive: san.sensitive,
+        sessions: proj.sessions,
+        tokens: proj.tokens,
+        costUsd: redactor.config.hideCost ? null : proj.costUsd,
+        primaryAgent: proj.primaryAgent,
+      });
+    }
+  });
+
+  const gitStats = includeGit
+    ? collectGitStats({ workspacePaths: allowedGitPaths, year })
+    : {
+        gitReposCount: null,
+        gitCommits: null,
+        gitLinesAdded: null,
+        gitLinesRemoved: null,
+        gitAiCoAuthoredCommits: null,
+        gitAiCommitRatioPct: null,
+      };
+
+  // Decide which sessions contribute to global totals
+  const countedSessions = sessions.filter((s) => {
+    const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
+    const match = projectLookup.get(bucket.key) || projectLookup.get(bucket.name);
+    const isExcluded = match?.sanitized?.excluded === true;
+    if (isExcluded && !redactor.config.keepExcludedTotals) return false;
+    return true;
+  });
+
+  // Never include prompt samples from excluded projects
+  const allowedPromptSamples = [];
+  for (const s of countedSessions) {
+    const bucket = normalizeWorkspaceBucket(s.cwd, s.agentId, s.agentName);
+    const match = projectLookup.get(bucket.key) || projectLookup.get(bucket.name);
+    if (match?.sanitized?.excluded) continue;
+    if (Array.isArray(s.promptSamples)) {
+      allowedPromptSamples.push(...s.promptSamples);
+    }
+  }
+
+  // Aggregate daily, hourly, agent, model, and totals
+  const dailyMap = new Map();
+  const hourly = new Array(24).fill(0);
+  const agentAgg = new Map();
+  const modelAgg = new Map();
+
+  let totalTokens = 0;
+  let hasAnyTokens = false;
+  let totalInput = 0;
+  let totalCacheRead = 0;
+  let hasCacheStats = false;
+  let totalCostUsd = 0;
+  let hasAnyCost = false;
+  let totalTurns = 0;
+  let maxTurnsSession = 0;
+  let nightSessions = 0;
+
+  for (const s of countedSessions) {
+    hourly[s.hour] += 1;
+    if (s.hour >= 22 || s.hour <= 3) nightSessions += 1;
+
+    totalTurns += s.turns || 1;
+    if ((s.turns || 1) > maxTurnsSession) maxTurnsSession = s.turns || 1;
+
+    if (typeof s.totalTokens === 'number') {
+      totalTokens += s.totalTokens;
+      hasAnyTokens = true;
+    }
+    if (typeof s.cacheReadTokens === 'number' && typeof s.inputTokens === 'number') {
+      totalCacheRead += s.cacheReadTokens;
+      totalInput += s.inputTokens + s.cacheReadTokens;
+      hasCacheStats = true;
+    }
+    if (typeof s.costUsd === 'number') {
+      totalCostUsd += s.costUsd;
+      hasAnyCost = true;
+    }
+
+    // Daily bucket (credit cross-day usage tokens to each event's actual local date when provided)
+    let day = dailyMap.get(s.date);
+    if (!day) {
+      day = { date: s.date, total: 0, tokens: 0, byAgent: {} };
+      dailyMap.set(s.date, day);
+    }
+    day.total += 1;
+    day.byAgent[s.agentId] = (day.byAgent[s.agentId] || 0) + 1;
+    if (s.dailyTokensByDate && typeof s.dailyTokensByDate === 'object') {
+      for (const [dKey, dTok] of Object.entries(s.dailyTokensByDate)) {
+        let tDay = dailyMap.get(dKey);
+        if (!tDay) {
+          tDay = { date: dKey, total: 0, tokens: 0, byAgent: {} };
+          dailyMap.set(dKey, tDay);
+        }
+        tDay.tokens += dTok;
+      }
+    } else if (typeof s.totalTokens === 'number') {
+      day.tokens += s.totalTokens;
+    }
+
+    // Agent bucket
+    let ag = agentAgg.get(s.agentId);
+    if (!ag) {
+      const meta = AGENT_META_BY_ID[s.agentId] || { id: s.agentId, name: s.agentName, color: '#999' };
+      ag = {
+        id: meta.id,
+        name: meta.name,
+        color: meta.color,
+        sessions: 0,
+        tokens: 0,
+        hasTokens: false,
+        models: new Map(),
+      };
+      agentAgg.set(s.agentId, ag);
+    }
+    ag.sessions += 1;
+    if (typeof s.totalTokens === 'number') {
+      ag.tokens += s.totalTokens;
+      ag.hasTokens = true;
+    }
+    if (s.model) {
+      const weight = typeof s.totalTokens === 'number' && s.totalTokens > 0 ? s.totalTokens : 1;
+      ag.models.set(s.model, (ag.models.get(s.model) || 0) + weight);
+      modelAgg.set(s.model, (modelAgg.get(s.model) || 0) + weight);
+    }
+  }
+
+  const activeDates = Array.from(dailyMap.entries())
+    .filter(([, d]) => d.total > 0)
+    .map(([date]) => date)
+    .sort();
+  const longestStreak = computeLongestStreak(activeDates);
+
+  let busiestDay = null;
+  let heaviestTokenDay = null;
+  for (const d of dailyMap.values()) {
+    if (d.total > 0 && (!busiestDay || d.total > busiestDay.sessions || (d.total === busiestDay.sessions && d.tokens > (busiestDay.tokens || 0)))) {
+      busiestDay = { date: d.date, sessions: d.total, tokens: d.tokens || null };
+    }
+    if (d.tokens > 0 && (!heaviestTokenDay || d.tokens > heaviestTokenDay.tokens || (d.tokens === heaviestTokenDay.tokens && d.total > heaviestTokenDay.sessions))) {
+      heaviestTokenDay = { date: d.date, sessions: d.total, tokens: d.tokens };
+    }
+  }
+
+  let peakHour = null;
+  let peakHourVal = 0;
+  hourly.forEach((v, h) => {
+    if (v > peakHourVal) {
+      peakHourVal = v;
+      peakHour = h;
+    }
+  });
+
+  const calendarDates = buildYearCalendarDates(year);
+  const heatmap = calendarDates.map((date) => {
+    const d = dailyMap.get(date);
+    return {
+      date,
+      total: d ? d.total : 0,
+      byAgent: d ? d.byAgent : {},
+    };
+  });
+
+  const agents = Array.from(agentAgg.values())
+    .sort((a, b) => (b.hasTokens ? b.tokens : b.sessions) - (a.hasTokens ? a.tokens : a.sessions))
+    .map((ag) => {
+      let topModel = '';
+      let maxM = 0;
+      for (const [m, n] of ag.models.entries()) {
+        if (n > maxM) {
+          topModel = m;
+          maxM = n;
+        }
+      }
+      return {
+        id: ag.id,
+        name: ag.name,
+        color: ag.color,
+        model: topModel || '—',
+        sessions: ag.sessions,
+        tokens: ag.hasTokens ? ag.tokens : null,
+      };
+    });
+
+  const { avgPromptLength, topPhrases } = extractTopPhrases(allowedPromptSamples, redactor);
+
+  return {
+    schemaVersion: 1,
+    year,
+    timeZone: tz,
+    generatedAt: new Date().toISOString(),
+    privacySummary: {
+      excludedProjectCount,
+      keepExcludedTotals: redactor.config.keepExcludedTotals,
+      hideCost: redactor.config.hideCost,
+      defaultShareSafe: redactor.config.defaultShareSafe,
+      preferredPoster: redactor.config.preferredPoster,
+      keywordCount: redactor.config.redactKeywords.length,
+    },
+    summary: {
+      activeDays: activeDates.length,
+      longestStreak,
+      totalSessions: countedSessions.length,
+      totalTurns,
+      maxTurnsSession: maxTurnsSession || null,
+      totalTokens: hasAnyTokens ? totalTokens : null,
+      cacheHitRatioPct: hasCacheStats && totalInput > 0 ? Math.round((totalCacheRead / totalInput) * 100) : null,
+      estimatedCostUsd: !redactor.config.hideCost && hasAnyCost ? Number(totalCostUsd.toFixed(2)) : null,
+      peakHour,
+      nightRatioPct: countedSessions.length > 0 ? Math.round((nightSessions / countedSessions.length) * 100) : null,
+      busiestDay,
+      heaviestTokenDay,
+      avgPromptLength,
+      aiCodeRatioPct: extraMetrics.aiCodeRatioPct ?? null,
+      gitReposCount: gitStats.gitReposCount,
+      gitCommits: gitStats.gitCommits,
+      gitLinesAdded: gitStats.gitLinesAdded,
+      gitLinesRemoved: gitStats.gitLinesRemoved,
+      gitAiCoAuthoredCommits: gitStats.gitAiCoAuthoredCommits,
+      gitAiCommitRatioPct: gitStats.gitAiCommitRatioPct,
+    },
+    agents,
+    projects: sanitizedProjects.slice(0, 10),
+    hourly,
+    heatmap,
+    topPhrases,
+    ...(warnings.length ? { warnings } : {}),
+  };
+}

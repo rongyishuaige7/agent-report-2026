@@ -50,10 +50,42 @@ function discoverOpenCodeDbs(homeDir) {
   return found;
 }
 
-async function readUserMessages(dbPath, tables, includePrompts) {
+/** Tokens of one reply; both message tables keep them in the same shape. */
+function replyTokens(tokens) {
+  const { input, output, reasoning, cache } = tokens || {};
+  return [input, output, reasoning, cache?.read, cache?.write].reduce((sum, n) => sum + (Number(n) || 0), 0);
+}
+
+/**
+ * The session row only has a grand total, so the replies decide how it is spread over the days, and
+ * how much of it falls in this year. Without figures in the replies a session of several days stays
+ * out of the daily totals rather than landing on the day it was opened.
+ */
+function spreadTokens(total, replies, dates, bucketer, year) {
+  const all = replies.reduce((sum, [, n]) => sum + n, 0);
+  if (!all) return { share: 1, daily: dates.size > 1 ? {} : undefined };
+  const daily = {};
+  let thisYear = 0;
+  for (const [day, n] of replies.map(([time, n]) => [bucketer.bucket(time), n])) {
+    if (day?.year !== year) continue;
+    thisYear += n;
+    daily[day.date] = (daily[day.date] || 0) + n;
+  }
+  for (const date of Object.keys(daily)) daily[date] = Math.round((total * daily[date]) / all);
+  return { share: thisYear / all, daily };
+}
+
+async function readMessages(dbPath, tables, includePrompts) {
   const turnMap = new Map();
   const promptMap = new Map();
   const timeMap = new Map(); // session -> when each of its user messages was sent
+  const replyMap = new Map(); // session -> [time, tokens] of each reply
+  const noteReply = (sid, time, tokens) => {
+    const n = replyTokens(tokens);
+    if (!sid || time == null || !n) return;
+    if (!replyMap.has(sid)) replyMap.set(sid, []);
+    replyMap.get(sid).push([time, n]);
+  };
   const noteTime = (sid, time) => {
     if (time == null) return;
     if (!timeMap.has(sid)) timeMap.set(sid, []);
@@ -104,6 +136,14 @@ async function readUserMessages(dbPath, tables, includePrompts) {
           }
         }
       }
+      if (cols.has('data') && cols.has('time_created')) {
+        // Replies carry whole tool outputs, so only the figures are taken out of them
+        const rows = await querySqliteReadOnly(
+          dbPath,
+          "SELECT session_id, time_created, json_extract(data, '$.tokens') AS tokens FROM session_message WHERE type = 'assistant' AND json_valid(data)"
+        );
+        for (const r of rows) if (/^\{/.test(r.tokens)) noteReply(String(r.session_id || ''), r.time_created, JSON.parse(r.tokens));
+      }
     }
   }
 
@@ -113,13 +153,15 @@ async function readUserMessages(dbPath, tables, includePrompts) {
       const time = cols.has('time_created') ? 'time_created' : 'NULL AS time_created';
       const rows = await querySqliteReadOnly(dbPath, `SELECT session_id, data, ${time} FROM message`);
       const covered = new Set(turnMap.keys()); // already counted from session_message
+      const metered = new Set(replyMap.keys());
       for (const r of rows) {
         const sid = String(r.session_id || '');
-        if (!sid || covered.has(sid)) continue;
+        if (!sid || (covered.has(sid) && metered.has(sid))) continue;
         if (typeof r.data === 'string' && r.data.startsWith('{')) {
           try {
             const obj = JSON.parse(r.data);
-            if (obj.role === 'user') {
+            if (obj.role === 'assistant' && !metered.has(sid)) noteReply(sid, r.time_created, obj.tokens);
+            if (obj.role === 'user' && !covered.has(sid)) {
               turnMap.set(sid, (turnMap.get(sid) || 0) + 1);
               noteTime(sid, r.time_created);
             }
@@ -131,7 +173,7 @@ async function readUserMessages(dbPath, tables, includePrompts) {
     }
   }
 
-  return { turnMap, promptMap, timeMap };
+  return { turnMap, promptMap, timeMap, replyMap };
 }
 
 export async function collectOpenCode({ homeDir, year, bucketer, includePrompts = false, inventoryOnly = false }) {
@@ -145,9 +187,9 @@ export async function collectOpenCode({ homeDir, year, bucketer, includePrompts 
     const sessionTables = ['session_v2', 'session'].filter((t) => tables.has(t));
     if (!sessionTables.length) continue;
 
-    const { turnMap, promptMap, timeMap } = inventoryOnly
-      ? { turnMap: new Map(), promptMap: new Map(), timeMap: new Map() }
-      : await readUserMessages(dbPath, tables, includePrompts);
+    const { turnMap, promptMap, timeMap, replyMap } = inventoryOnly
+      ? { turnMap: new Map(), promptMap: new Map(), timeMap: new Map(), replyMap: new Map() }
+      : await readMessages(dbPath, tables, includePrompts);
 
     for (const tbl of sessionTables) {
       const cols = await listSqliteColumns(dbPath, tbl);
@@ -184,7 +226,11 @@ export async function collectOpenCode({ homeDir, year, bucketer, includePrompts 
         const reas = Number(r.tokens_reasoning || 0);
         const cr = Number(r.tokens_cache_read || 0);
         const cw = Number(r.tokens_cache_write || 0);
-        const totalTok = inp + out + reas + cr + cw;
+        const recorded = inp + out + reas + cr + cw;
+        const usedDays = (timeMap.get(sid) || []).map(bucketer.bucket).filter(Boolean);
+        const { share, daily } = spreadTokens(recorded, replyMap.get(sid) || [], new Set([b, ...usedDays].map((d) => d.date)), bucketer, year);
+        const part = (n) => Math.round(n * share);
+        const totalTok = part(recorded);
 
         sessionMap.set(sid, {
           agentId: AGENT_META.id,
@@ -198,15 +244,16 @@ export async function collectOpenCode({ homeDir, year, bucketer, includePrompts 
           date: b.date,
           hour: b.hour,
           turns: turnMap.get(sid) || 1,
-          inputTokens: hasTok ? inp : null,
-          outputTokens: hasTok ? out + reas : null,
-          cacheReadTokens: hasTok ? cr : null,
+          inputTokens: hasTok ? part(inp) : null,
+          outputTokens: hasTok ? part(out + reas) : null,
+          cacheReadTokens: hasTok ? part(cr) : null,
           totalTokens: hasTok && totalTok > 0 ? totalTok : null,
-          costUsd: typeof r.cost === 'number' && r.cost > 0 ? r.cost : null,
+          costUsd: typeof r.cost === 'number' && r.cost > 0 && share > 0 ? r.cost * share : null,
           linesAdded: typeof r.summary_additions === 'number' ? r.summary_additions : null,
           linesRemoved: typeof r.summary_deletions === 'number' ? r.summary_deletions : null,
           promptSamples: promptMap.get(sid) || [],
-          activeDates: (timeMap.get(sid) || []).map(bucketer.bucket).filter((d) => d?.year === year).map((d) => d.date),
+          activeDates: usedDays.filter((d) => d.year === year).map((d) => d.date),
+          ...(daily && totalTok > 0 ? { dailyTokensByDate: daily } : {}),
         });
       }
     }

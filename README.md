@@ -82,10 +82,10 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only lo
 
 | 数据源 | 读取位置（全程只读，严禁触碰凭证文件） |
 | :--- | :--- |
-| Claude Code | `~/.claude/projects/*/*.jsonl` 及多实例 `~/.claude-*/projects/*/*.jsonl`（>32MB 自动流式解析，剔除 `tool_result` 轮次虚高） |
-| Antigravity | `~/.gemini/antigravity*/{conversation_summaries.db, brain/*/logs/transcript.jsonl}` |
+| Claude Code | `~/.claude/projects/*/*.jsonl` 及多实例 `~/.claude-*/projects/*/*.jsonl`，连同子代理日志 `agent-*.jsonl` 与 `<会话>/subagents/`（>32MB 自动流式解析，剔除 `tool_result` 轮次虚高；子代理用量并入所属会话，分叉会话重复的内容只计一次） |
+| Antigravity | `~/.gemini/antigravity*/{conversation_summaries.db, brain/*/logs/transcript.jsonl}`（子代理用量并入发起它的会话） |
 | Codex | `$CODEX_HOME`、`~/.codex/` 及多实例 `~/.codex-*/` 下的 `state_5.sqlite`、`thread_history_1.sqlite` 及 `sessions/**/*.jsonl` |
-| OpenCode | `$XDG_DATA_HOME/opencode/opencode.db`、`~/.local/share/opencode/opencode.db`（兼容 macOS/Windows 数据目录、`session_v2` 与 `session_message`） |
+| OpenCode | `$XDG_DATA_HOME/opencode/opencode.db`、`~/.local/share/opencode/opencode.db`（兼容 macOS/Windows 数据目录、`session_v2` 与 `session_message`；按每条回复的日期拆分用量） |
 | DSH | `$DSH_HOME/sessions/` 与 `~/.dsh/sessions/*/*/*.jsonl(.zstd)`（支持 v1~v4 多帧拼接 `.zstd` 原生解压、fork 继承事件防重、`(turn, step)` 用量去重与 `workspace.json` 工作区映射） |
 | Orca | `~/Library/Application Support/orca/`、`~/.config/orca/`、`%APPDATA%/orca/` 下的 `agent-session-domain.db`（自动防重，不重复统计已有原生客户端记录） |
 | Cursor | `~/.cursor/ai-tracking/ai-code-tracking.db` |

@@ -52,6 +52,26 @@ export function pathExists(target) {
   }
 }
 
+/** All .jsonl files below a folder, a few levels deep. */
+export function walkJsonl(rootDir, maxDepth = 4) {
+  const results = [];
+  if (!pathExists(rootDir)) return results;
+
+  function visit(dir, depth) {
+    if (depth > maxDepth) return;
+    for (const ent of safeReaddir(dir)) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        visit(full, depth + 1);
+      } else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
+        results.push(full);
+      }
+    }
+  }
+  visit(rootDir, 0);
+  return results;
+}
+
 export function readHeadUtf8(filePath, maxBytes) {
   let fd;
   try {

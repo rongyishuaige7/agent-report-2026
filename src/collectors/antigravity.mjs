@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
 import { safeReaddir, pathExists, readHeadUtf8, extractFastField, noteDenied } from '../logfiles.mjs';
+import { foldSubagents } from '../sessions.mjs';
 
 export const AGENT_META = {
   id: 'antigravity',
@@ -106,7 +107,7 @@ async function loadSummaryIndex(summaryDb) {
       cwd,
       lastModifiedTime: r.last_modified_time,
       stepCount: typeof r.step_count === 'number' ? r.step_count : null,
-      isSubagent: Boolean(r.parent_conversation_id),
+      parentId: String(r.parent_conversation_id || ''),
     });
   }
   return index;
@@ -122,20 +123,20 @@ export async function collectAntigravity({
   const profiles = discoverProfiles(homeDir);
   if (!profiles.length) return { sessions: [], extraMetrics: {} };
 
-  const seenConv = new Set();
-  const sessions = [];
+  const byId = new Map();
+  const parentOf = new Map(); // subagent -> the conversation that started it
 
   for (const { profile, brainDir, summaryDb } of profiles) {
     const summaryIndex = await loadSummaryIndex(summaryDb);
+    for (const [convId, { parentId }] of summaryIndex) if (parentId) parentOf.set(convId, parentId);
 
     // Phase 1 fast path: if conversation_summaries.db exists, read metadata in milliseconds
     if (inventoryOnly && summaryIndex.size > 0) {
       for (const [convId, meta] of summaryIndex.entries()) {
-        if (seenConv.has(convId)) continue;
+        if (byId.has(convId)) continue;
         const b = bucketer.bucket(meta.lastModifiedTime);
         if (!b || b.year !== year) continue;
-        seenConv.add(convId);
-        sessions.push({
+        byId.set(convId, {
           agentId: AGENT_META.id,
           agentName: AGENT_META.name,
           sessionId: `antigravity:${convId}`,
@@ -159,12 +160,11 @@ export async function collectAntigravity({
       // Continue to brainDir only for conversations missing from summaryIndex
     }
 
-    if (!brainDir) continue;
-    const convDirs = safeReaddir(brainDir).filter((e) => e.isDirectory());
+    const convDirs = brainDir ? safeReaddir(brainDir).filter((e) => e.isDirectory()) : [];
 
     for (const conv of convDirs) {
       const convId = conv.name;
-      if (seenConv.has(convId)) continue;
+      if (byId.has(convId)) continue;
 
       const summaryMeta = summaryIndex.get(convId);
       const transcriptPath = path.join(brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
@@ -182,9 +182,8 @@ export async function collectAntigravity({
         const created = extractFastField(head, 'created_at') || extractFastField(head, 'timestamp');
         const b = bucketer.bucket(created || summaryMeta?.lastModifiedTime || stat.mtimeMs);
         if (!b || b.year !== year) continue;
-        seenConv.add(convId);
         const cwd = summaryMeta?.cwd || extractFastField(head, 'cwd') || `antigravity://${profile}`;
-        sessions.push({
+        byId.set(convId, {
           agentId: AGENT_META.id,
           agentName: AGENT_META.name,
           sessionId: `antigravity:${convId}`,
@@ -314,7 +313,6 @@ export async function collectAntigravity({
       }
 
       if (!earliest) continue;
-      seenConv.add(convId);
 
       let topModel = '';
       let topModelW = -1;
@@ -325,7 +323,7 @@ export async function collectAntigravity({
         }
       }
 
-      sessions.push({
+      byId.set(convId, {
         agentId: AGENT_META.id,
         agentName: AGENT_META.name,
         sessionId: `antigravity:${convId}`,
@@ -352,11 +350,10 @@ export async function collectAntigravity({
     // Add summary-only conversations that don't have a transcript.jsonl on disk
     if (!inventoryOnly && summaryIndex.size > 0) {
       for (const [convId, meta] of summaryIndex.entries()) {
-        if (seenConv.has(convId)) continue;
+        if (byId.has(convId)) continue;
         const b = bucketer.bucket(meta.lastModifiedTime);
         if (!b || b.year !== year) continue;
-        seenConv.add(convId);
-        sessions.push({
+        byId.set(convId, {
           agentId: AGENT_META.id,
           agentName: AGENT_META.name,
           sessionId: `antigravity:${convId}`,
@@ -380,5 +377,5 @@ export async function collectAntigravity({
     }
   }
 
-  return { sessions, extraMetrics: {} };
+  return { sessions: foldSubagents(byId, parentOf), extraMetrics: {}, knownIds: byId.keys() };
 }

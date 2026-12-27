@@ -2,32 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { querySqliteReadOnly, listSqliteTables, listSqliteColumns } from '../sqlite.mjs';
-import { safeReaddir, pathExists, readHeadUtf8, forEachLine, extractFastField, noteDenied } from '../logfiles.mjs';
+import { safeReaddir, pathExists, readHeadUtf8, forEachLine, extractFastField, noteDenied, walkJsonl } from '../logfiles.mjs';
 
 export const AGENT_META = {
   id: 'codex',
   name: 'Codex',
   color: '#7aa2f7',
 };
-
-function walkJsonlShallow(rootDir, maxDepth = 4) {
-  const results = [];
-  if (!pathExists(rootDir)) return results;
-
-  function visit(dir, depth) {
-    if (depth > maxDepth) return;
-    for (const ent of safeReaddir(dir)) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) {
-        visit(full, depth + 1);
-      } else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
-        results.push(full);
-      }
-    }
-  }
-  visit(rootDir, 0);
-  return results;
-}
 
 function discoverCodexRoots(homeDir) {
   const roots = [];
@@ -164,7 +145,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
           if (clean && clean.length <= 200) promptSamples.push(clean);
         }
 
-        const tokensUsed = typeof r.tokens_used === 'number' && r.tokens_used >= 0 ? r.tokens_used : null;
+        let tokensUsed = typeof r.tokens_used === 'number' && r.tokens_used >= 0 ? r.tokens_used : null;
         let dailyTokensByDate;
         if (!inventoryOnly && tokensUsed != null && tokensUsed > 0) {
           const ub = bucketer.bucket(r.updated_at_ms ?? r.updated_at);
@@ -173,6 +154,8 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
           } else {
             const split = await extractDailyTokensFromCodexRollout(r.rollout_path, year, bucketer);
             dailyTokensByDate = split || {};
+            // The thread went on after New Year: its own counter covers both years
+            if (split && ub.year !== year) tokensUsed = Object.values(split).reduce((a, n) => a + n, 0);
           }
         }
 
@@ -203,7 +186,7 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
 
     // 2. Legacy / rollout JSONL sessions
     for (const sub of ['sessions', 'archived_sessions']) {
-      const jsonlFiles = walkJsonlShallow(path.join(codexRoot, sub), 4);
+      const jsonlFiles = walkJsonl(path.join(codexRoot, sub));
       for (const fp of jsonlFiles) {
         let sid = path.basename(fp, '.jsonl');
         if (indexedRollouts.has(path.resolve(fp)) || sessionMap.has(ROLLOUT_ID_RE.exec(sid)?.[0])) continue;
@@ -271,7 +254,8 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
             if (rec.payload.model) model = String(rec.payload.model);
           }
           const b = bucketer.bucket(rec.timestamp ?? rec.payload?.timestamp);
-          if (b && b.year === year) {
+          const otherYear = Boolean(b) && b.year !== year;
+          if (b && !otherYear) {
             if (!earliest || b.ms < earliest.ms) earliest = b;
             if (rec.type !== 'session_meta') activeDates.add(b.date);
           }
@@ -281,13 +265,12 @@ export async function collectCodex({ homeDir, year, bucketer, includePrompts = f
               const tot = info.total_tokens;
               const delta = tot >= prevTotal ? tot - prevTotal : tot;
               prevTotal = tot;
-              totalTokens = Math.max(totalTokens || 0, tot);
-              if (delta > 0 && b && b.year === year) {
-                dailyTokensByDate[b.date] = (dailyTokensByDate[b.date] || 0) + delta;
-              }
+              if (otherYear) return; // the counter runs on over New Year, only the difference belongs here
+              totalTokens = (totalTokens || 0) + delta;
+              if (delta > 0 && b) dailyTokensByDate[b.date] = (dailyTokensByDate[b.date] || 0) + delta;
             }
           }
-          if (rec.type === 'response_item' && rec.payload?.role === 'user') {
+          if (rec.type === 'response_item' && rec.payload?.role === 'user' && !otherYear) {
             turns += 1;
             if (includePrompts && Array.isArray(rec.payload.content)) {
               const txt = rec.payload.content.map((c) => c.text || '').join(' ').trim();

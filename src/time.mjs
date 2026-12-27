@@ -72,20 +72,14 @@ export function createTimeBucketer(timeZone) {
   return { timeZone: tz, parseToMs, bucket };
 }
 
-export function computeLongestStreak(sortedDates) {
-  if (!sortedDates.length) return 0;
-  let best = 1;
-  let cur = 1;
-  for (let i = 1; i < sortedDates.length; i++) {
-    const prev = Date.parse(`${sortedDates[i - 1]}T00:00:00Z`);
-    const next = Date.parse(`${sortedDates[i]}T00:00:00Z`);
-    const diffDays = Math.round((next - prev) / 86400000);
-    if (diffDays === 1) {
-      cur += 1;
-      if (cur > best) best = cur;
-    } else if (diffDays > 1) {
-      cur = 1;
-    }
+/** The longest run of consecutive days, the earliest one if there are several. Dates must be sorted. */
+export function findLongestStreak(sortedDates) {
+  let best = null;
+  let run = null;
+  for (const date of sortedDates) {
+    const gap = run ? Math.round((Date.parse(date) - Date.parse(run.end)) / 86400000) : 0;
+    run = gap === 1 ? { days: run.days + 1, start: run.start, end: date } : { days: 1, start: date, end: date };
+    if (!best || run.days > best.days) best = run;
   }
   return best;
 }

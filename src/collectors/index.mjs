@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { createTimeBucketer, computeLongestStreak, buildYearCalendarDates } from '../time.mjs';
+import { createTimeBucketer, findLongestStreak, buildYearCalendarDates } from '../time.mjs';
 import {
   normalizeProjectPath,
   shortenHomePath,
@@ -45,7 +45,7 @@ async function gatherRaw({ homeDir, year, timeZone, includePrompts, inventoryOnl
 
   for (const { meta, fn } of COLLECTORS) {
     try {
-      const { sessions, extraMetrics, warnings: colWarnings } = await fn({
+      const { sessions, extraMetrics, warnings: colWarnings, knownIds } = await fn({
         homeDir,
         year,
         bucketer,
@@ -63,6 +63,7 @@ async function gatherRaw({ homeDir, year, timeZone, includePrompts, inventoryOnl
           if (suffix) seenExternalIds.add(suffix);
         }
       }
+      for (const id of knownIds || []) seenExternalIds.add(id); // subagents and copies, which are not sessions
       if (extraMetrics) Object.assign(mergedExtras, extraMetrics);
       if (Array.isArray(colWarnings) && colWarnings.length) warnings.push(...colWarnings);
     } catch (err) {
@@ -511,7 +512,7 @@ export async function collectFacts({
     .filter(([, d]) => d.total > 0)
     .map(([date]) => date)
     .sort();
-  const longestStreak = computeLongestStreak(activeDates);
+  const streak = findLongestStreak(activeDates);
 
   let busiestDay = null;
   let heaviestTokenDay = null;
@@ -584,7 +585,8 @@ export async function collectFacts({
     },
     summary: {
       activeDays: activeDates.length,
-      longestStreak,
+      longestStreak: streak ? streak.days : 0,
+      streakRange: streak ? { start: streak.start, end: streak.end } : null,
       totalSessions: countedSessions.length,
       totalTurns,
       maxTurnsSession: maxTurnsSession || null,

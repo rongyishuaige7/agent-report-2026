@@ -92,9 +92,9 @@ export function buildDefaultInsights(facts) {
   }
   if ((s.longestStreak || 0) >= 3 && s.streakRange) {
     moments.push({
-      date: s.streakRange,
+      date: `${s.streakRange.start} 至 ${s.streakRange.end.slice(5)}`,
       title: `连续 ${s.longestStreak} 天不断档`,
-      desc: '保持了全年最长的一段连续协作记录，每天都有真实会话与改动推进。',
+      desc: '全年最长的一段连续协作，这些天每天都有会话。',
     });
   }
   if (facts.projects && facts.projects.length > 0) {
@@ -115,7 +115,7 @@ export function buildDefaultInsights(facts) {
     promptStyleNote: s.avgPromptLength != null
       ? `你的平均单条指令长度为 ${s.avgPromptLength} 字符${topAgent ? `，最常调用 ${topAgent.name}` : ''}。`
       : '所有文本样本均在本地脱敏处理后汇总。',
-    moments,
+    moments: moments.slice(0, 3), // as many as the card shows
     nextYearTip: agents.length >= 2
       ? '继续保持按任务复杂度分派不同 Agent 的习惯，把重复检查交给确定性脚本。'
       : '可以把高频项目规范沉淀为本地 Skill，进一步减少重复交代背景的开销。',
@@ -125,14 +125,13 @@ export function buildDefaultInsights(facts) {
 export function mergeInsights(facts, customInsights) {
   const base = buildDefaultInsights(facts);
   if (!customInsights || typeof customInsights !== 'object') return base;
+  const moments = Array.isArray(customInsights.moments) ? customInsights.moments.filter((m) => m && typeof m === 'object') : [];
   return {
     personaTitle: customInsights.personaTitle || base.personaTitle,
     verdict: customInsights.verdict || base.verdict,
     promptStyleHeadline: customInsights.promptStyleHeadline || base.promptStyleHeadline,
     promptStyleNote: customInsights.promptStyleNote || base.promptStyleNote,
-    moments: Array.isArray(customInsights.moments) && customInsights.moments.length
-      ? customInsights.moments
-      : base.moments,
+    moments: moments.length ? moments : base.moments,
     nextYearTip: customInsights.nextYearTip || base.nextYearTip,
   };
 }

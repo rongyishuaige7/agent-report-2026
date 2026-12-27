@@ -4,7 +4,54 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node >= 18.18](https://img.shields.io/badge/node-%3E%3D18.18-brightgreen.svg)](package.json)
 
-面向中国与全球开发者的多端 Coding Agent 年度报告开源工具。零外部 npm 依赖、全程本地只读扫描、生成前硬脱敏、生成后单文件离线 HTML 交付，并支持高清全景长图与精选战绩卡片双形态 PNG 导出。
+面向开发者的多端 Coding Agent 年度报告开源工具。零外部依赖、全程本地只读扫描、生成前硬脱敏、生成后交付单文件离线 HTML（打孔卡交互 + 高清全景长图/战绩卡片双海报导出）。
+
+## 直接复制发给你的本地 Agent
+
+无需克隆仓库，直接把下面任一段 Prompt 复制发给 **Claude Code / Antigravity / Codex / DSH / OpenCode / Orca / Cursor** 即可自动出片：
+
+### 标准版（推荐 · 先盘点项目确认脱敏，再出片）
+
+```text
+请帮我生成 2026 年本地 Coding Agent 年度报告，严格按以下 3 步执行（全程本地只读、严禁读取 .env / auth.json / 密钥 / Cookie、严禁上传数据、不要自己手写解析脚本）：
+
+1. 盘点并问清隐私：执行 `npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai`（国内超时加 `--registry=https://registry.npmmirror.com`）。不要读盘打开 inventory.json，直接把 stdout 返回的客户端、时间范围和 topProjects（p1~p12）整理成简表给我，然后暂停等我一次回复：回「全公开」或「自动脱敏」，或指定排除/代号/打码编号、敏感词、海报样式（panorama/card）及是否隐藏费用。若遇沙箱拦截或 totalSessions 为 0，立即停止并说明原因，严禁编造数据；若返回 warnings 请原样告知。
+2. 一行脱敏采集（预留 ≥90 秒超时）：把我的回复直接转成参数运行 `npx --offline @rongyi7/agent-report-2026 collect --year 2026 --tz Asia/Shanghai [--auto-safe] [--exclude ...] [--alias ...] [--mask ...] [--redact ...] [--hide-cost] [--poster panorama|card]`（未提及项按默认，不要追问第二轮）。不要读完整 facts.json，只用 stdout 返回的精简 brief。
+3. 渲染离线报告：仅根据 brief 撰写平实中文洞察 JSON（personaTitle、verdict、promptStyleHeadline、promptStyleNote、moments[2~3条，区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay，严禁还原已排除/打码名]、nextYearTip），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 管道生成单文件离线网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后若环境允许直接执行返回的 openCommand 帮我打开，并附上 HTML 路径（提醒我网页封条仅遮画面和导出图，外发 HTML 原文件需在采集时硬脱敏）。
+```
+
+### 超短转发版（适合微信群 / 朋友圈 / 私信直接复制）
+
+```text
+帮我生成 2026 年本地 Coding Agent 年度报告（全程本地只读、不碰任何密钥、不上传数据）：先跑 `npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai`（超时加 `--registry=https://registry.npmmirror.com`）把项目清单发我确认打码/排除；确认后用 `npx --offline @rongyi7/agent-report-2026 collect` 按我要求脱敏采集；最后仅据 brief 写中文年度洞察并通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线网页并帮我打开。
+```
+
+<details>
+<summary><b>30 秒极速版（自动脱敏敏感目录，不中断追问，一步出片）</b></summary>
+
+```text
+请帮我极速生成 2026 年本地 Coding Agent 年度报告（自动脱敏敏感工作区，全程本地只读离线，不中断追问，严禁读取 .env / auth.json / 密钥 / Cookie，严禁外传数据；如遇沙箱拦截或 totalSessions 为 0 立即停止并回报原因，如有 warnings 原样告知）：
+
+1. 执行脱敏采集（预留 ≥90 秒超时；如只自己看想保留全部原名，可去掉 `--auto-safe`）：`npx -y @rongyi7/agent-report-2026@latest collect --year 2026 --tz Asia/Shanghai --auto-safe`（国内超时加 `--registry=https://registry.npmmirror.com`）。
+2. 不要读取完整 facts.json，直接根据 stdout 返回的 brief 撰写平实中文洞察 JSON（personaTitle、verdict、promptStyleHeadline、promptStyleNote、moments[区分单日算力巅峰 heaviestTokenDay 与单日高频 busiestDay]、nextYearTip，缺失指标不编造），通过 `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` 生成离线单文件网页（Windows PowerShell/CMD 请先写入 ~/agent-report-2026-output/insights.json 再传 `--insights`）。完成后如环境允许直接执行 openCommand 打开，并附上 HTML 路径（提醒网页封条仅遮画面与导出图，外发原 HTML 需在采集时硬脱敏）。
+```
+
+</details>
+
+<details>
+<summary><b>English Prompt (3-Step Privacy-First)</b></summary>
+
+```text
+Generate my 2026 local Coding Agent Year in Review in 3 fast steps (read-only local scan only; never read .env, auth.json, credentials, tokens, or cookies; never upload data; never write ad-hoc parsers):
+
+1. Metadata scan & privacy check: run `npx -y @rongyi7/agent-report-2026@latest scan --year 2026` (add `--registry=https://registry.npmmirror.com` if npm times out). Do not read inventory.json—present a concise table of detected clients, dateRange, and topProjects (p1..p12) from stdout, then pause for one reply: `public` / `auto-safe`, or specific exclude/alias/mask IDs, redact keywords, poster style (`panorama`/`card`), and whether to hide cost. If blocked by sandbox or totalSessions is 0, stop and report why without fabricating data; surface any warnings verbatim.
+2. Hard-redacted collect (allow >=90s timeout): map my reply to flags and run `npx --offline @rongyi7/agent-report-2026 collect --year 2026 [--auto-safe] [--exclude ...] [--alias ...] [--mask ...] [--redact ...] [--hide-cost] [--poster panorama|card]` (use defaults for omitted items, no second round). Do not read full facts.json—use only `brief` from stdout.
+3. Render offline HTML: compose insights JSON from `brief` (`personaTitle`, `verdict`, `promptStyleHeadline`, `promptStyleNote`, `moments` [highlight `heaviestTokenDay` separately from `busiestDay`, never reintroduce excluded/masked names], `nextYearTip`) and pipe into `npx --offline @rongyi7/agent-report-2026 render --insights-stdin` (on Windows PowerShell/CMD, write `~/agent-report-2026-output/insights.json` and pass `--insights`). Open the file using the returned `openCommand` if supported, report the HTML path, and remind me that in-page seal tapes only mask the screen and exported PNGs.
+```
+
+</details>
+
+> 完整提示词文件也存放在 [prompt/](prompt/) 目录（标准中文版 [PROMPT.zh-CN.md](prompt/PROMPT.zh-CN.md)、超短版 [PROMPT.short.zh-CN.md](prompt/PROMPT.short.zh-CN.md)、极速版 [PROMPT.quick.zh-CN.md](prompt/PROMPT.quick.zh-CN.md)、英文版 [PROMPT.en.md](prompt/PROMPT.en.md)）。
 
 ## 效果预览
 
@@ -16,11 +63,8 @@
 
 ## 核心特性
 
-- **多端统一聚合（单端亦可顺畅出片）**：一次汇总 Claude Code、Antigravity（含多实例与真实工作区映射）、Codex（支持 `CODEX_HOME`、新版 SQLite 与旧版 JSONL）、OpenCode（兼容 `session_v2` / `session` 与 `session_message`）、DSH（原生支持 `.zstd` 会话归档）、Orca（自动按 `providerHandleChain` 剔除与原生客户端重复的会话）、Cursor（含 AI 代码贡献比）以及非排除项目的本地 Git 提交统计。即使本机只装了其中任意一个客户端，页面与双海报也会自动切为单端视角。
-- **3 步极速出片**：
-  - `scan` 与 `collect` 的标准输出直接返回精简 `topProjects` 与约 2KB `brief`（省略 365 天热力图），本地 Agent 无需二次读盘；
-  - 隐私规则直接用命令行参数（`--auto-safe`、`--exclude`、`--alias`、`--mask`、`--redact`）一行传入，免手写配置文件；
-  - `render --insights-stdin` 支持管道直接出片，默认产物隔离写入 `~/agent-report-2026-output/`，不污染业务 Git 仓库。
+- **多端统一聚合（单端亦可顺畅出片）**：一次汇总 Claude Code、Antigravity（含多实例与真实工作区/模型映射）、Codex（支持 `CODEX_HOME`、新版 SQLite 与 `rollout_path` 按日拆分）、DSH（支持 v1~v4 多帧拼接 `.zstd` 原生解压与 fork 防重）、OpenCode（兼容 `session_v2` / `session_message`）、Orca（自动按 `providerHandleChain` 防重）、Cursor（含 AI 代码贡献比）以及非排除项目的本地 Git 提交统计。即使本机只装了其中任意一个客户端，页面与双海报也会自动切为单端视角。
+- **跨日按事件日拆日**：精准区分「单日算力巅峰（`heaviestTokenDay`）」与「单日高频协作（`busiestDay`）」，不把跨多天长会话的累计 Token 虚堆到创建日。
 - **双保险隐私脱敏**：
   - 采集阶段在数据进入模型上下文与写入 HTML 前物理替换敏感名称与关键词，并对配置文件启用严格字段校验（拼错字段直接报错拦截，绝不静默漏脱敏）；
   - 网页右上角的「脱敏」给项目名贴上封条，路径和费用一并收起，导出的图片同步；点单个项目名可以只贴这一个。
@@ -37,7 +81,7 @@
 | :--- | :--- |
 | Claude Code | `~/.claude/projects/*/*.jsonl` 及多实例 `~/.claude-*/projects/*/*.jsonl`（>32MB 自动流式解析，剔除 `tool_result` 轮次虚高） |
 | Antigravity | `~/.gemini/antigravity*/{conversation_summaries.db, brain/*/logs/transcript.jsonl}` |
-| Codex | `$CODEX_HOME`、`~/.codex/` 及多实例 `~/.codex-*/` 下的 `state_5.sqlite`、`thread_history_1.sqlite` 及旧版 `sessions/**/*.jsonl` |
+| Codex | `$CODEX_HOME`、`~/.codex/` 及多实例 `~/.codex-*/` 下的 `state_5.sqlite`、`thread_history_1.sqlite` 及 `sessions/**/*.jsonl` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db`、`~/.local/share/opencode/opencode.db`（兼容 macOS/Windows 数据目录、`session_v2` 与 `session_message`） |
 | DSH | `$DSH_HOME/sessions/` 与 `~/.dsh/sessions/*/*/*.jsonl(.zstd)`（支持 v1~v4 多帧拼接 `.zstd` 原生解压、fork 继承事件防重、`(turn, step)` 用量去重与 `workspace.json` 工作区映射） |
 | Orca | `~/Library/Application Support/orca/`、`~/.config/orca/`、`%APPDATA%/orca/` 下的 `agent-session-domain.db`（自动防重，不重复统计已有原生客户端记录） |
@@ -46,23 +90,18 @@
 
 > 推荐运行环境：Node.js 22.15+（自带原生 `node:sqlite` 与 `zlib.zstdDecompressSync`，零依赖即可完整读取 SQLite 与 DSH `.zstd`）。Node 18/20 会自动回退本机 Python 3 / `sqlite3` / `zstd` CLI；若缺失依赖会在输出 `warnings` 中明确提示。
 
-## 快速开始
+## 手动 CLI 与 Skill 用法
 
-### 方式一：复制 Prompt 发给你的本地 Agent（推荐）
-
-- **标准隐私确认版（推荐对外分享前使用）**：复制 [prompt/PROMPT.zh-CN.md](prompt/PROMPT.zh-CN.md)（英文版见 [prompt/PROMPT.en.md](prompt/PROMPT.en.md)）发给 Claude Code、Codex 或 Antigravity，仅 3 条命令、1 轮确认即可出片。
-- **30 秒一键出片版（自动脱敏不暂停）**：复制 [prompt/PROMPT.quick.zh-CN.md](prompt/PROMPT.quick.zh-CN.md)，直接自动代号化敏感目录并一步生成离线网页。
-
-### 方式二：作为 Skill 安装
+### 作为 Skill 安装
 
 将 `skills/agent-report-2026/` 拷贝到对应客户端的 skills 目录，在对话里直接让它生成年度报告。
 
-### 方式三：CLI 直接运行或体验演示
+### CLI 直接运行或体验演示
 
 默认产物自动保存在 `~/agent-report-2026-output/`（无需额外传 `--out`）：
 
 ```bash
-# 无需克隆仓库，直接生成一份演示报告体验打孔卡与双海报
+# 不扫描本机任何文件，直接生成一份演示报告体验打孔卡与双海报
 npx -y @rongyi7/agent-report-2026@latest demo --year 2026
 
 # 1. 元数据预扫（不读正文，stdout 直接输出客户端与 Top 12 项目）

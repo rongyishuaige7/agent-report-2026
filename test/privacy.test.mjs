@@ -85,6 +85,25 @@ test('hidden names disappear from catchphrases and from the folders of public pr
   }
 }));
 
+test('an excluded project leaves no catchphrases, and no totals when asked', () => withTmpDir(async (home) => {
+  const later = '2026-08-11T03:00:00Z';
+  claudeSession(home, 's1', '/x/open-tool', [[AT, '继续优化'], [AT, '继续优化']]);
+  claudeSession(home, 's2', '/x/secret-deal', [[later, '收购蓝鲸公司'], [later, '收购蓝鲸公司'], [later, '收购蓝鲸公司']]);
+  const numbers = ({ summary, agents }) => [summary.totalSessions, summary.totalTurns, summary.activeDays, agents[0].sessions];
+
+  const all = await collect(home, {});
+  assert.deepEqual(all.topPhrases.map((p) => p.text), ['收购蓝鲸公司', '继续优化']);
+
+  const kept = await collect(home, { exclude: 'secret-deal' });
+  assert.deepEqual(kept.topPhrases.map((p) => p.text), ['继续优化']);
+  assert.equal(kept.summary.avgPromptLength, 4, 'its prompts must not shape the average either');
+  assert.deepEqual(numbers(kept), numbers(all), 'totals keep it by default');
+
+  const dropped = await collect(home, { exclude: 'secret-deal', 'drop-excluded-totals': true });
+  assert.deepEqual(dropped.topPhrases.map((p) => p.text), ['继续优化']);
+  assert.deepEqual(numbers(dropped), [1, 2, 1, 1]);
+}));
+
 test('the scrubber leaves longer words alone', () => {
   const scrub = createNameScrubber([
     { name: 'app', label: '' },

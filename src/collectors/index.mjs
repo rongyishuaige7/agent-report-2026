@@ -188,6 +188,7 @@ function groupRawProjects(sessions) {
       }
       return {
         id: `p${idx + 1}`,
+        key: p.key,
         path: p.path,
         shortPath: p.shortPath,
         name: p.name,

@@ -7,6 +7,7 @@ import { scanInventory, collectFacts } from '../src/collectors/index.mjs';
 import { mergeCliPrivacyFlags } from '../src/privacy.mjs';
 import { writeReportFile } from '../src/render/render.mjs';
 import { INSIGHT_LIMITS, findLongInsights } from '../src/insights.mjs';
+import { pickOutDir, findOutputs } from '../src/outdir.mjs';
 import { buildYearCalendarDates } from '../src/time.mjs';
 
 // Silence only Node's experimental SQLite stderr banner so CLI JSON output stays clean
@@ -57,16 +58,17 @@ async function readStdin() {
  * The numbered list the user saw in `scan`. Without --inventory a missing or unusable list is
  * fine: collect only insists on it when a rule refers to a project by number.
  */
-function loadInventory(explicitPath, defaultPath, year) {
-  const abs = resolveFilePath(explicitPath || defaultPath);
-  let inventory = null;
-  try {
-    inventory = JSON.parse(fs.readFileSync(abs, 'utf8'));
-  } catch (err) {
-    if (explicitPath) throw new Error(`Cannot read the scan list ${abs} (${err.code || 'invalid JSON'}).`);
+function loadInventory(explicitPath, defaultPaths, year) {
+  for (const file of explicitPath ? [resolveFilePath(explicitPath)] : defaultPaths) {
+    let inventory = null;
+    try {
+      inventory = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (explicitPath) throw new Error(`Cannot read the scan list ${file} (${err.code || 'invalid JSON'}).`);
+    }
+    if (inventory?.year === year && Array.isArray(inventory.projects)) return inventory;
+    if (explicitPath) throw new Error(`${file} is not a scan list for ${year}.`);
   }
-  if (inventory?.year === year && Array.isArray(inventory.projects)) return inventory;
-  if (explicitPath) throw new Error(`${abs} is not a scan list for ${year}.`);
   return null;
 }
 
@@ -232,7 +234,8 @@ function buildDemoBundle(year) {
 function printHelp() {
   console.log(`agent-report-2026 — 2026 AI Coding Agent Annual Report (local-first)
 
-Default output dir: ~/agent-report-2026-output/ (keeps business Git repos clean)
+Default output dir: ~/agent-report-2026-output/ (keeps business Git repos clean).
+If a sandbox forbids writing there: ./agent-report-2026-output/, ignored by Git.
 
 Usage:
   agent-report-2026 scan    [--year 2026] [--tz Asia/Shanghai] [--home <dir>] [--out <path>]
@@ -256,15 +259,28 @@ async function main() {
   const homeDir = typeof flags.home === 'string' && flags.home.trim()
     ? resolveFilePath(flags.home.trim())
     : os.homedir();
-  const defaultOutDir = path.join(homeDir, 'agent-report-2026-output');
   const timeZone = typeof flags.tz === 'string' ? flags.tz : undefined;
 
   const strFlag = (key, fallback) =>
     typeof flags[key] === 'string' && flags[key].trim() ? flags[key].trim() : fallback;
 
+  const notes = []; // about where files went; shown to the user together with the other warnings
+  const outFile = (fileName) => {
+    const explicit = strFlag('out', '');
+    if (explicit) return explicit;
+    const { dir, note } = pickOutDir(homeDir);
+    if (note) notes.push(note);
+    return path.join(dir, fileName);
+  };
+  const withWarnings = (...lists) => {
+    const warnings = [...lists.flatMap((list) => list || []), ...notes];
+    return warnings.length ? { warnings } : {};
+  };
+
   if (command === 'scan') {
+    const target = outFile('inventory.json'); // before the slow part, in case nothing can be saved
     const inventory = await scanInventory({ homeDir, year, timeZone });
-    const out = writeJson(strFlag('out', path.join(defaultOutDir, 'inventory.json')), inventory);
+    const out = writeJson(target, inventory);
     printJson({
       ok: true,
       out,
@@ -288,7 +304,7 @@ async function main() {
         if (p.sensitiveReason) item.sensitiveReason = p.sensitiveReason;
         return item;
       }),
-      ...(inventory.warnings?.length ? { warnings: inventory.warnings } : {}),
+      ...withWarnings(inventory.warnings),
     });
     return;
   }
@@ -306,15 +322,16 @@ async function main() {
     }
 
     const privacy = mergeCliPrivacyFlags(basePrivacy, flags);
+    const target = outFile('facts.json');
     const facts = await collectFacts({
       homeDir,
       year,
       timeZone,
       privacy,
-      inventory: loadInventory(strFlag('inventory', ''), path.join(defaultOutDir, 'inventory.json'), year),
+      inventory: loadInventory(strFlag('inventory', ''), findOutputs(homeDir, 'inventory.json'), year),
       includeGit: !flags['no-git'],
     });
-    const out = writeJson(strFlag('out', path.join(defaultOutDir, 'facts.json')), facts);
+    const out = writeJson(target, facts);
 
     const brief = {
       year: facts.year,
@@ -349,15 +366,16 @@ async function main() {
       out,
       year: facts.year,
       brief,
-      ...(facts.warnings?.length ? { warnings: facts.warnings } : {}),
+      ...withWarnings(facts.warnings),
     });
     return;
   }
 
   if (command === 'render') {
-    const factsPath = resolveFilePath(strFlag('facts', path.join(defaultOutDir, 'facts.json')));
+    const [latest = path.join(homeDir, 'agent-report-2026-output', 'facts.json')] = findOutputs(homeDir, 'facts.json');
+    const factsPath = resolveFilePath(strFlag('facts', latest));
     if (!fs.existsSync(factsPath)) {
-      console.error(`Facts file not found: ${factsPath}`);
+      console.error(`Facts file not found: ${factsPath}. Run collect first, from the same folder.`);
       process.exit(1);
     }
 
@@ -385,7 +403,7 @@ async function main() {
 
     const facts = readJson(factsPath);
     const outPath = resolveFilePath(
-      strFlag('out', path.join(defaultOutDir, `agent-report-${facts.year || year}.html`))
+      outFile(`agent-report-${facts.year || year}.html`)
     );
     const finalPath = writeReportFile({
       facts,
@@ -398,12 +416,10 @@ async function main() {
       ok: true,
       out: finalPath,
       openCommand: getOpenCommand(finalPath),
-      ...(long.length ? {
-        warnings: [
-          ...long,
-          `Cards shrink or cut these texts; the spread view shows them in full. To fix, shorten them and render again with --out "${finalPath}" --overwrite.`,
-        ],
-      } : {}),
+      ...withWarnings(long.length ? [
+        ...long,
+        `Cards shrink or cut these texts; the spread view shows them in full. To fix, shorten them and render again with --out "${finalPath}" --overwrite.`,
+      ] : []),
     });
     return;
   }
@@ -411,7 +427,7 @@ async function main() {
   if (command === 'demo') {
     const { facts, insights } = buildDemoBundle(year);
     const outPath = resolveFilePath(
-      strFlag('out', path.join(defaultOutDir, `agent-report-demo-${year}.html`))
+      outFile(`agent-report-demo-${year}.html`)
     );
     const finalPath = writeReportFile({
       facts,
@@ -424,6 +440,7 @@ async function main() {
       out: finalPath,
       openCommand: getOpenCommand(finalPath),
       mode: 'demo',
+      ...withWarnings(),
     });
     return;
   }

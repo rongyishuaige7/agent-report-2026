@@ -31,7 +31,8 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "demo": "node bin/cli.mjs demo"
+    "demo": "node bin/cli.mjs demo",
+    "pages": "node bin/cli.mjs demo --year 2026 --out docs/index.html --overwrite"
   },
   "keywords": [
     "claude-code",

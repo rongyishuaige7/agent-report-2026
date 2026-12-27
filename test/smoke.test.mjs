@@ -654,7 +654,8 @@ test('demo report: every figure is counted from its own days, and the page needs
       assert.equal(Math.max(...heatmap.map((d) => d.total)), summary.busiestDay.sessions);
       assert.equal(heatmap.find((d) => d.date === summary.busiestDay.date).total, summary.busiestDay.sessions);
 
-      const remote = html.match(/(?:src|href)=["']https?:|url\(["']?https?:|@import|\bfetch\(|XMLHttpRequest|new WebSocket|sendBeacon/g);
+      // The one link out belongs to the demo, and only a click follows it
+      const remote = html.replace(/\n *if \(FACTS\.demo\) .*/, '').match(/(?:src|href)=["']https?:|url\(["']?https?:|@import|\bfetch\(|XMLHttpRequest|new WebSocket|sendBeacon/g);
       assert.equal(remote, null, 'a report must open offline and never call out');
     }
   } finally {

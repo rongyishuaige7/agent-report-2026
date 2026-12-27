@@ -81,9 +81,13 @@ function getOpenCommand(filePath) {
 /**
  * A made-up year that still adds up: the days are generated from a few plausible rules
  * (weekday rhythm, holidays, one crunch, clients changing hands), and every other figure
- * in the report is counted from those days.
+ * in the report is counted from those days. From December on it stops at today, as a real
+ * report would; earlier in the year that would leave too little to show.
  */
 function buildDemoBundle(year) {
+  const timeZone = 'Asia/Shanghai';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const lastDay = today >= `${year}-12-01` ? today : `${year}-12-31`;
   let seed = 77123;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -107,7 +111,7 @@ function buildDemoBundle(year) {
     const holiday = holidays.some(([start, end]) => monthDay >= start && monthDay <= end);
     const crunch = monthDay >= '07-06' && monthDay <= '08-15';
     const odds = holiday ? 0.14 : weekday === 0 ? 0.62 : weekday === 6 ? 0.74 : 0.955;
-    if (!crunch && rand() > odds) return { date, total: 0, byAgent: {} };
+    if (date > lastDay || (!crunch && rand() > odds)) return { date, total: 0, byAgent: {} };
     const pace = Math.exp(0.72 + month * 0.058 + (crunch ? 0.35 : 0) + bell() * 0.5);
     const total = monthDay === '08-14' ? 19 : Math.min(17, Math.max(1, Math.round(pace)));
     const weights = clients.map((c) => c.weight(month));
@@ -152,8 +156,9 @@ function buildDemoBundle(year) {
 
   const facts = {
     schemaVersion: 1,
+    demo: true,
     year,
-    timeZone: 'Asia/Shanghai',
+    timeZone,
     generatedAt: new Date().toISOString(),
     privacySummary: {
       excludedProjectCount: 1,

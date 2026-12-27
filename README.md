@@ -1,5 +1,7 @@
 # agent-report-2026 — 2026 年度 AI 编程报告
 
+**[打开在线演示 →](https://rongyishuaige7.github.io/agent-report-2026/)**（页面里的数据是编的）
+
 [![npm version](https://img.shields.io/npm/v/@rongyi7/agent-report-2026.svg)](https://www.npmjs.com/package/@rongyi7/agent-report-2026)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node >= 18.18](https://img.shields.io/badge/node-%3E%3D18.18-brightgreen.svg)](package.json)
@@ -128,6 +130,7 @@ EOF
 
 ```bash
 npm test
+npm run pages      # 改过页面后，重新生成在线演示 docs/index.html
 npm pack --dry-run
 ```
 

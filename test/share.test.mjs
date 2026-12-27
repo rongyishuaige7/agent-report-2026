@@ -57,3 +57,18 @@ test('both posters print the address, and their code leads to the same one', asy
   assert.equal(readCode(page.REPO_CODE), `https://${page.REPO}`);
   for (const style of ['panorama', 'card']) assert.ok(page.poster(style).split('\n').includes(page.REPO), style);
 });
+
+test('the demo says it is one, and in December it does not run ahead of the calendar', async () => {
+  const { facts } = await demo();
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: facts.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  assert.equal(facts.demo, true);
+  if (today >= '2026-12-01') assert.deepEqual(facts.heatmap.filter((d) => d.total && d.date > today), []);
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'src/collectors/index.mjs'), 'utf8'), /\bdemo\b/, 'a real report must never carry the mark');
+});
+
+test('the online demo is the current page', async () => {
+  const shell = (html) => html.replace(PAYLOAD, '');
+  const online = fs.readFileSync(path.join(ROOT, 'docs/index.html'), 'utf8');
+  assert.equal(JSON.parse(PAYLOAD.exec(online)[1]).facts.demo, true, 'docs/index.html may only ever hold made-up data');
+  assert.ok(shell(online) === shell((await demo()).html), 'docs/index.html is out of date: run npm run pages');
+});

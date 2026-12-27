@@ -50,19 +50,19 @@
 默认产物自动保存在 `~/agent-report-2026-output/`（无需额外传 `--out`）：
 
 ```bash
-# 不扫描本机任何文件，直接生成一份演示报告
-node bin/cli.mjs demo --year 2026
+# 无需克隆仓库，直接生成一份演示报告体验打孔卡与双海报
+npx -y @rongyi7/agent-report-2026@latest demo --year 2026
 
 # 1. 元数据预扫（不读正文，stdout 直接输出客户端与 Top 12 项目）
-node bin/cli.mjs scan --year 2026 --tz Asia/Shanghai
+npx -y @rongyi7/agent-report-2026@latest scan --year 2026 --tz Asia/Shanghai
 
 # 2. 一行参数硬脱敏采集（stdout 直接返回 ~2KB 精简摘要 brief）
-node bin/cli.mjs collect --year 2026 --tz Asia/Shanghai \
+npx --offline @rongyi7/agent-report-2026 collect --year 2026 --tz Asia/Shanghai \
   --auto-safe --exclude p5 --alias p1=核心网关 --redact 公司名 --poster panorama
 
 # 3. 管道直接渲染离线单文件报告（自动递增 -v2，绝不覆盖历史成片）
-# Windows PowerShell/CMD 请改为：node bin/cli.mjs render --insights ~/agent-report-2026-output/insights.json
-cat <<'EOF' | node bin/cli.mjs render --insights-stdin
+# Windows PowerShell/CMD 请改为：npx --offline @rongyi7/agent-report-2026 render --insights ~/agent-report-2026-output/insights.json
+cat <<'EOF' | npx --offline @rongyi7/agent-report-2026 render --insights-stdin
 {
   "personaTitle": "深夜多兵种指挥官",
   "verdict": "全年稳定推进多项目交付。"

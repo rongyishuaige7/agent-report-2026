@@ -1,5 +1,5 @@
 {
-  "name": "agent-report-2026",
+  "name": "@rongyi7/agent-report-2026",
   "version": "0.1.0",
   "description": "2026 AI Coding Agent Annual Report — Local-first, privacy-hardened year in review for Claude Code, Codex, Antigravity, DSH, OpenCode, Orca, and Cursor.",
   "type": "module",
@@ -18,6 +18,9 @@
   },
   "bin": {
     "agent-report-2026": "./bin/cli.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "bin/",

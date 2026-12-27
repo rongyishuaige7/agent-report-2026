@@ -3,7 +3,7 @@ Generate my 2026 local Coding Agent Year in Review in 3 fast steps with minimal 
 [Safety & Execution Guardrails]
 1. Read-only local scan only. Never read `.env`, `auth.json`, credentials, tokens, or cookies. Never upload any local data.
 2. Do not read conversation text or render the final HTML until I confirm privacy preferences.
-3. Never write ad-hoc parsers. Resolve CLI in order: use `node ./bin/cli.mjs` if `./bin/cli.mjs` exists in cwd; otherwise run `npx -y agent-report-2026@latest` once (add `--registry=https://registry.npmmirror.com` if npm registry times out) and reuse `npx --offline agent-report-2026` for subsequent steps.
+3. Never write ad-hoc parsers. Resolve CLI in order: use `node ./bin/cli.mjs` if `./bin/cli.mjs` exists in cwd; otherwise run `npx -y @rongyi7/agent-report-2026@latest` once (add `--registry=https://registry.npmmirror.com` if npm registry times out) and reuse `npx --offline @rongyi7/agent-report-2026` for subsequent steps.
 4. Keep default outputs in `~/agent-report-2026-output/` so my current Git repository stays clean.
 5. If a sandbox blocks reading local agent directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.dsh`, `~/.local/share/opencode`, or Orca), stop immediately and report the blocked path instead of fabricating data. Surface any `warnings` returned by the CLI verbatim.
 

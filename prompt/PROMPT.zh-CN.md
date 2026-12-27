@@ -3,7 +3,7 @@
 【安全与执行约束】
 1. 全程仅做本地只读扫描，严禁读取 `.env`、`auth.json`、密钥、Token、Cookie，严禁上传任何本地数据。
 2. 未经我确认隐私规则前，严禁读取对话正文，也严禁生成最终报告。
-3. 严禁自己手写解析脚本。CLI 探测顺序：若当前目录存在 `./bin/cli.mjs` 则直接用 `node ./bin/cli.mjs`；否则首次用 `npx -y agent-report-2026@latest`（若国内网络拉取超时则附加 `--registry=https://registry.npmmirror.com`），后续步骤改用 `npx --offline agent-report-2026` 避免重复联网。
+3. 严禁自己手写解析脚本。CLI 探测顺序：若当前目录存在 `./bin/cli.mjs` 则直接用 `node ./bin/cli.mjs`；否则首次用 `npx -y @rongyi7/agent-report-2026@latest`（若国内网络拉取超时则附加 `--registry=https://registry.npmmirror.com`），后续步骤改用 `npx --offline @rongyi7/agent-report-2026` 避免重复联网。
 4. 默认输出目录为 `~/agent-report-2026-output/`（切勿把中间文件或报告写进我当前的业务 Git 仓库）。
 5. 若运行环境沙箱拒绝访问 `~/.claude`、`~/.codex`、`~/.gemini`、`~/.dsh`、`~/.local/share/opencode` 或 Orca 数据目录，立即停止并告知受阻路径，不要私自绕过或编造数据；若命令返回 `warnings` 字段，原样告知我。
 

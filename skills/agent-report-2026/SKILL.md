@@ -13,7 +13,7 @@ Follow this 3-step workflow to minimize tool calls and token usage while guarant
 - Never upload local logs or facts to any external endpoint.
 - Never fabricate missing metrics; keep unavailable fields `null`.
 - Default outputs go to `~/agent-report-2026-output/` so the user's active Git repository stays clean.
-- Resolve CLI in order: `node ./bin/cli.mjs` (if in the package repo) -> `npx -y agent-report-2026@latest` once (fallback `--registry=https://registry.npmmirror.com` on registry timeout) -> `npx --offline agent-report-2026` for remaining steps.
+- Resolve CLI in order: `node ./bin/cli.mjs` (if in the package repo) -> `npx -y @rongyi7/agent-report-2026@latest` once (fallback `--registry=https://registry.npmmirror.com` on registry timeout) -> `npx --offline @rongyi7/agent-report-2026` for remaining steps.
 - If a sandbox denies reading local client directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.dsh`, `~/.local/share/opencode`, or Orca), stop immediately and report the blocked path. Always surface any `warnings` field returned by `scan` or `collect`.
 
 ## Step 1: Metadata Scan (Zero File Reads)

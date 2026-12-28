@@ -8,6 +8,8 @@
 
 面向开发者的多端 Coding Agent 年度报告开源工具。零外部依赖、全程本地只读扫描、生成前硬脱敏、生成后交付单文件离线 HTML（打孔卡交互 + 高清全景长图/战绩卡片双海报导出）。
 
+![拉灯绳关灯与项目封条演示](docs/screenshots/demo.gif)
+
 ## 直接复制发给你的本地 Agent
 
 无需克隆仓库，直接把下面任一段 Prompt 复制发给 **Claude Code / Antigravity / Codex / DSH / OpenCode / Orca / Cursor** 即可自动出片：
